@@ -510,11 +510,17 @@ pub fn encode_message_value(message: &IpcMessage) -> JsonValue {
             map.insert("kind".to_string(), JsonValue::String("request".to_string()));
             map.insert("id".to_string(), JsonValue::String(req.id.clone()));
             let (method_name, params) = encode_request_method(&req.method);
-            map.insert("method".to_string(), JsonValue::String(method_name.to_string()));
+            map.insert(
+                "method".to_string(),
+                JsonValue::String(method_name.to_string()),
+            );
             map.insert("params".to_string(), JsonValue::Object(params));
         }
         IpcMessage::Response(resp) => {
-            map.insert("kind".to_string(), JsonValue::String("response".to_string()));
+            map.insert(
+                "kind".to_string(),
+                JsonValue::String("response".to_string()),
+            );
             match resp {
                 IpcResponse::Ok { id, result } => {
                     map.insert("id".to_string(), JsonValue::String(id.clone()));
@@ -529,7 +535,10 @@ pub fn encode_message_value(message: &IpcMessage) -> JsonValue {
                         "code".to_string(),
                         JsonValue::String(error.code.as_str().to_string()),
                     );
-                    err_obj.insert("message".to_string(), JsonValue::String(error.message.clone()));
+                    err_obj.insert(
+                        "message".to_string(),
+                        JsonValue::String(error.message.clone()),
+                    );
                     map.insert("error".to_string(), JsonValue::Object(err_obj));
                 }
             }
@@ -537,7 +546,10 @@ pub fn encode_message_value(message: &IpcMessage) -> JsonValue {
         IpcMessage::Event(event) => {
             map.insert("kind".to_string(), JsonValue::String("event".to_string()));
             let (event_name, payload) = encode_event_payload(event);
-            map.insert("event".to_string(), JsonValue::String(event_name.to_string()));
+            map.insert(
+                "event".to_string(),
+                JsonValue::String(event_name.to_string()),
+            );
             map.insert("payload".to_string(), JsonValue::Object(payload));
         }
     }
@@ -582,13 +594,21 @@ fn decode_request(map: &BTreeMap<String, JsonValue>) -> Result<IpcRequest, Proto
             RequestMethod::AudioListStreams
         }
         "audio.setStreamVolume" => {
-            check_keys(params, &["streamId", "volume"], "audio.setStreamVolume.params")?;
+            check_keys(
+                params,
+                &["streamId", "volume"],
+                "audio.setStreamVolume.params",
+            )?;
             let stream_id = req_u64(params, "streamId")?;
             let volume = req_f64_range(params, "volume", AUDIO_VOLUME_MIN, AUDIO_VOLUME_MAX)?;
             RequestMethod::AudioSetStreamVolume { stream_id, volume }
         }
         "audio.setStreamMuted" => {
-            check_keys(params, &["streamId", "muted"], "audio.setStreamMuted.params")?;
+            check_keys(
+                params,
+                &["streamId", "muted"],
+                "audio.setStreamMuted.params",
+            )?;
             let stream_id = req_u64(params, "streamId")?;
             let muted = req_bool(params, "muted")?;
             RequestMethod::AudioSetStreamMuted { stream_id, muted }
@@ -893,7 +913,9 @@ fn decode_fft_frame(map: &BTreeMap<String, JsonValue>) -> Result<FftFrame, Proto
             return Err(invalid_params("FftFrame.bands must contain numbers"));
         };
         if !v.is_finite() || !(0.0..=1.0).contains(v) {
-            return Err(invalid_params("FftFrame.bands values must be in [0.0, 1.0]"));
+            return Err(invalid_params(
+                "FftFrame.bands values must be in [0.0, 1.0]",
+            ));
         }
         bands[idx] = *v;
     }
@@ -912,7 +934,9 @@ pub fn decode_lyrics_response(
         "LyricsResponse",
     )?;
     if req_string(map, "kind")? != "lyrics.response" {
-        return Err(invalid_params("LyricsResponse.kind must equal lyrics.response"));
+        return Err(invalid_params(
+            "LyricsResponse.kind must equal lyrics.response",
+        ));
     }
     let lines_arr = expect_array(
         map.get("syncedLines")
@@ -1200,7 +1224,10 @@ fn encode_event_payload(event: &IpcEvent) -> (&'static str, BTreeMap<String, Jso
                 JsonValue::String(state.playback_status.as_str().to_string()),
             );
             payload.insert("title".to_string(), JsonValue::String(state.title.clone()));
-            payload.insert("artist".to_string(), JsonValue::String(state.artist.clone()));
+            payload.insert(
+                "artist".to_string(),
+                JsonValue::String(state.artist.clone()),
+            );
             payload.insert("album".to_string(), JsonValue::String(state.album.clone()));
             if let Some(art_url) = &state.art_url {
                 payload.insert("artUrl".to_string(), JsonValue::String(art_url.clone()));
@@ -1246,7 +1273,10 @@ fn encode_event_payload(event: &IpcEvent) -> (&'static str, BTreeMap<String, Jso
             ("battery.state", payload)
         }
         IpcEvent::BluetoothEvent(dev) => {
-            payload.insert("address".to_string(), JsonValue::String(dev.address.clone()));
+            payload.insert(
+                "address".to_string(),
+                JsonValue::String(dev.address.clone()),
+            );
             payload.insert("name".to_string(), JsonValue::String(dev.name.clone()));
             payload.insert("connected".to_string(), JsonValue::Bool(dev.connected));
             if let Some(pct) = dev.battery_percent {
@@ -1340,10 +1370,7 @@ fn expect_object<'a>(
     }
 }
 
-fn expect_array<'a>(
-    value: &'a JsonValue,
-    context: &str,
-) -> Result<&'a [JsonValue], ProtocolError> {
+fn expect_array<'a>(value: &'a JsonValue, context: &str) -> Result<&'a [JsonValue], ProtocolError> {
     match value {
         JsonValue::Array(items) => Ok(items.as_slice()),
         _ => Err(invalid_params(&format!("{context} must be a JSON array"))),
@@ -1472,7 +1499,11 @@ mod tests {
             let JsonValue::Array(items) = parsed else {
                 panic!("fixture {} must be a JSON array", file.display());
             };
-            assert!(!items.is_empty(), "fixture {} must not be empty", file.display());
+            assert!(
+                !items.is_empty(),
+                "fixture {} must not be empty",
+                file.display()
+            );
 
             for item in items {
                 let message = decode_message_value(&item).unwrap_or_else(|err| {

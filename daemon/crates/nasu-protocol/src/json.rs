@@ -19,7 +19,11 @@ pub struct JsonParseError {
 
 impl fmt::Display for JsonParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "JSON parse error at byte {}: {}", self.position, self.message)
+        write!(
+            f,
+            "JSON parse error at byte {}: {}",
+            self.position, self.message
+        )
     }
 }
 
@@ -265,7 +269,9 @@ impl<'a> Parser<'a> {
             }
         }
         let slice = &self.src[start..self.pos];
-        let parsed = slice.parse::<f64>().map_err(|_| self.err("invalid float literal"))?;
+        let parsed = slice
+            .parse::<f64>()
+            .map_err(|_| self.err("invalid float literal"))?;
         if !parsed.is_finite() {
             return Err(self.err("number out of finite range"));
         }
