@@ -31,7 +31,7 @@ msgid "Top bar mode"
 msgstr "Chế độ thanh trên cùng"
 
 msgid "Seamless Full-Width"
-msgstr "Toàn chiều ngang liền mạch"
+msgstr "Thanh dài liền mạch"
 
 msgid "Slide Below"
 msgstr "Trượt phía dưới"
@@ -50,3 +50,210 @@ msgstr "Chế độ hiển thị System Pulse"
 
 msgid "Nook Widgets"
 msgstr "Tiện ích Nook"
+
+msgid "Appearance & Top Bar"
+msgstr "Giao diện & Thanh trên cùng"
+
+msgid "Monitors & Nook"
+msgstr "Màn hình & Nook"
+
+msgid "Shortcuts & Language"
+msgstr "Phím tắt & Ngôn ngữ"
+
+msgid "Surface & Top Bar"
+msgstr "Bề mặt & Thanh trên cùng"
+
+msgid "Neutral frosted glass styling and top bar integration"
+msgstr "Phong cách kính mờ trung tính và cách gắn thanh trên cùng"
+
+msgid "Hover Trigger"
+msgstr "Vùng rê chuột kích hoạt"
+
+msgid "Configure center hover sensitivity on the top bar"
+msgstr "Tùy chỉnh độ nhạy vùng rê chuột giữa thanh trên cùng"
+
+msgid "Hover center half-width (px)"
+msgstr "Nửa chiều rộng vùng rê chuột (px)"
+
+msgid "Logical pixels around the horizontal center (60–320 px)"
+msgstr "Số pixel logic tính từ tâm ngang (60–320 px)"
+
+msgid "Hover dwell delay (ms)"
+msgstr "Độ trễ giữ chuột (ms)"
+
+msgid "Delay before expanding the Island peek state (0–1000 ms)"
+msgstr "Thời gian chờ trước khi mở trạng thái xem nhanh (0–1000 ms)"
+
+msgid "Monitors"
+msgstr "Màn hình"
+
+msgid "Choose which monitor connectors display nasuIsland. Leave all off to enable on every monitor."
+msgstr "Chọn cổng màn hình hiển thị nasuIsland. Tắt tất cả để bật trên mọi màn hình."
+
+msgid "Built-in display (eDP-1)"
+msgstr "Màn hình tích hợp (eDP-1)"
+
+msgid "External display (DP-2)"
+msgstr "Màn hình ngoài (DP-2)"
+
+msgid "Custom monitor connectors"
+msgstr "Cổng màn hình tùy chỉnh"
+
+msgid "Comma-separated connector names (for example eDP-1, DP-2)"
+msgstr "Danh sách cổng phân tách bằng dấu phẩy (ví dụ eDP-1, DP-2)"
+
+msgid "Nook & Live Activities"
+msgstr "Nook & Hoạt động trực tiếp"
+
+msgid "Enable, disable, and reorder widgets shown in the expanded Nook"
+msgstr "Bật, tắt và sắp xếp thứ tự tiện ích hiển thị trong Nook"
+
+msgid "Show live pills for media, battery, Bluetooth, timer, and downloads"
+msgstr "Hiển thị thẻ trực tiếp cho nhạc, pin, Bluetooth, bộ đếm giờ và tải xuống"
+
+msgid "Cards (40-sample chart)"
+msgstr "Thẻ (biểu đồ 40 mẫu)"
+
+msgid "Rings"
+msgstr "Vòng tròn"
+
+msgid "List"
+msgstr "Danh sách"
+
+msgid "Move up"
+msgstr "Di chuyển lên"
+
+msgid "Move down"
+msgstr "Di chuyển xuống"
+
+msgid "Keyboard Shortcuts"
+msgstr "Phím tắt"
+
+msgid "Toggle Nook shortcut"
+msgstr "Phím tắt mở/đóng Nook"
+
+msgid "GTK accelerator format such as <Super>i"
+msgstr "Định dạng phím tắt GTK như <Super>i"
+
+msgid "Invalid shortcut format"
+msgstr "Định dạng phím tắt không hợp lệ"
+
+msgid "Interface Language"
+msgstr "Ngôn ngữ giao diện"
+
+msgid "Vietnamese"
+msgstr "Tiếng Việt"
+
+msgid "English"
+msgstr "English"
+
+msgid "Reset"
+msgstr "Khôi phục"
+
+msgid "Reset to Defaults"
+msgstr "Khôi phục mặc định"
+
+msgid "Restore all 10 nasuIsland settings to their default values"
+msgstr "Đặt lại toàn bộ 10 thiết lập nasuIsland về giá trị mặc định"
+
+msgid "Settings restored to defaults"
+msgstr "Đã khôi phục thiết lập về mặc định"
+
+msgid "Media"
+msgstr "Phương tiện"
+
+msgid "Lyrics"
+msgstr "Lời bài hát"
+
+msgid "Volume Mixer"
+msgstr "Bộ trộn âm lượng"
+
+msgid "System Pulse"
+msgstr "Nhịp hệ thống"
+
+msgid "File Tray"
+msgstr "Khay tệp"
+
+msgid "Downloads"
+msgstr "Tải xuống"
+
+msgid "Timer & Pomodoro"
+msgstr "Hẹn giờ & Pomodoro"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Nothing playing"
+msgstr "Chưa có nội dung phát"
+
+msgid "No synced lyrics available"
+msgstr "Chưa có lời bài hát đồng bộ"
+
+msgid "No active audio streams"
+msgstr "Không có luồng âm thanh đang phát"
+
+msgid "Output device"
+msgstr "Thiết bị đầu ra"
+
+msgid "CPU"
+msgstr "CPU"
+
+msgid "Memory"
+msgstr "Bộ nhớ"
+
+msgid "GPU"
+msgstr "GPU"
+
+msgid "Network"
+msgstr "Mạng"
+
+msgid "Power"
+msgstr "Công suất"
+
+msgid "Download"
+msgstr "Tải xuống"
+
+msgid "Upload"
+msgstr "Tải lên"
+
+msgid "File tray is empty"
+msgstr "Khay tệp đang trống"
+
+msgid "Downloading"
+msgstr "Đang tải"
+
+msgid "Completed"
+msgstr "Hoàn tất"
+
+msgid "Failed"
+msgstr "Thất bại"
+
+msgid "Paused"
+msgstr "Tạm dừng"
+
+msgid "Release to hold files in tray"
+msgstr "Thả để giữ tệp trong khay"
+
+msgid "Drop files here to hold, drag out, or zip"
+msgstr "Thả tệp vào đây để giữ tạm, kéo ra hoặc nén ZIP"
+
+msgid "No active downloads"
+msgstr "Không có mục tải xuống nào"
+
+msgid "Timer"
+msgstr "Hẹn giờ"
+
+msgid "Quick Timer"
+msgstr "Hẹn giờ nhanh"
+
+msgid "Focus"
+msgstr "Tập trung"
+
+msgid "Short Break"
+msgstr "Nghỉ ngắn"
+
+msgid "Long Break"
+msgstr "Nghỉ dài"
+
+msgid "No connected Bluetooth devices"
+msgstr "Chưa có thiết bị Bluetooth kết nối"

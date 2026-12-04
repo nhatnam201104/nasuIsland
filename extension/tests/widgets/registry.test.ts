@@ -9,9 +9,17 @@ import {
   type WidgetPlugin,
 } from '../../src/contracts.js';
 import { LifecycleScope } from '../../src/core/lifecycle.js';
-import { registerDefaultWidgets } from '../../src/widgets/index.js';
+import {
+  CORE_WIDGET_IDS,
+  createCoreWidgets,
+  registerCoreWidgets,
+  registerDefaultWidgets,
+} from '../../src/widgets/index.js';
 
-function createStubIpc(): { readonly handle: IpcClientHandle; readonly activeChannels: Map<StreamChannel, number> } {
+function createStubIpc(): {
+  readonly handle: IpcClientHandle;
+  readonly activeChannels: Map<StreamChannel, number>;
+} {
   const activeChannels = new Map<StreamChannel, number>();
   const handle: IpcClientHandle = {
     async call(method) {
@@ -19,8 +27,13 @@ function createStubIpc(): { readonly handle: IpcClientHandle; readonly activeCha
     },
     subscribeChannel(channel: StreamChannel) {
       activeChannels.set(channel, (activeChannels.get(channel) ?? 0) + 1);
+      let active = true;
       return {
         dispose: () => {
+          if (!active) {
+            return;
+          }
+          active = false;
           const next = (activeChannels.get(channel) ?? 1) - 1;
           if (next <= 0) {
             activeChannels.delete(channel);
@@ -40,24 +53,29 @@ function createStubIpc(): { readonly handle: IpcClientHandle; readonly activeCha
   return { handle, activeChannels };
 }
 
-test('WidgetRegistry: registers defaults, mounts enabled widgets with channel ref-counts, and disposes cleanly', () => {
+test('WidgetRegistry: registers core widgets, mounts enabled widgets with channel ref-counts, and disposes cleanly', () => {
   const scope = new LifecycleScope();
   const bus = new SimpleIslandStateBus();
   const { handle: ipc, activeChannels } = createStubIpc();
   const registry = new WidgetRegistry();
 
-  registerDefaultWidgets(registry);
-  assert.equal(registry.list().length, 6);
+  const registered = registerCoreWidgets(registry);
+  assert.equal(registered.length, CORE_WIDGET_IDS.length);
+  assert.equal(registry.list().length, 7);
+  assert.deepEqual(
+    registry.list().map((plugin) => plugin.id),
+    [...CORE_WIDGET_IDS],
+  );
 
-  const mounted = registry.mountEnabled(['media', 'pulse', 'unknown-widget'], {
+  const mounted = registry.mountEnabled(['media', 'pulse', 'timer', 'unknown-widget'], {
     scope,
     bus,
     ipc,
     translate: (key) => key,
   });
 
-  assert.equal(mounted.length, 2);
-  assert.deepEqual(registry.getMountedIds(), ['media', 'pulse']);
+  assert.equal(mounted.length, 3);
+  assert.deepEqual(registry.getMountedIds(), ['media', 'pulse', 'timer']);
   assert.equal(activeChannels.get('media'), 1);
   assert.equal(activeChannels.get('fft'), 1);
   assert.equal(activeChannels.get('pulse'), 1);
@@ -65,7 +83,7 @@ test('WidgetRegistry: registers defaults, mounts enabled widgets with channel re
 
   assert.equal(registry.unregister('pulse'), true);
   assert.equal(activeChannels.has('pulse'), false);
-  assert.deepEqual(registry.getMountedIds(), ['media']);
+  assert.deepEqual(registry.getMountedIds(), ['media', 'timer']);
 
   registry.dispose();
   assert.equal(registry.list().length, 0);
@@ -74,6 +92,15 @@ test('WidgetRegistry: registers defaults, mounts enabled widgets with channel re
 
   scope.dispose();
   assert.equal(scope.activeCount, 0);
+});
+
+test('WidgetRegistry: registerDefaultWidgets delegates cleanly to createCoreWidgets', () => {
+  const registry = new WidgetRegistry();
+  registerDefaultWidgets(registry);
+  assert.deepEqual(
+    registry.list().map((plugin) => plugin.id),
+    createCoreWidgets().map((plugin) => plugin.id),
+  );
 });
 
 test('WidgetRegistry: rejects duplicate or empty widget IDs', () => {
