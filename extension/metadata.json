@@ -1,0 +1,10 @@
+{
+  "uuid": "nasu-island@nhatnam201104.github.io",
+  "name": "nasuIsland",
+  "description": "Liquid-glass Dynamic Island and seamless full-width top bar for GNOME Shell 50 (Wayland).",
+  "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.nasu-island",
+  "gettext-domain": "nasu-island",
+  "url": "https://github.com/nhatnam201104/nasuIsland",
+  "version": 1
+}

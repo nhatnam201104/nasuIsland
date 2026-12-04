@@ -1,0 +1,26 @@
+{
+  "name": "nasu-island",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dynamic Island and seamless liquid-glass top bar for GNOME Shell 50 (Wayland) backed by a Rust Core Daemon.",
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "lint": "eslint --max-warnings=0 .",
+    "build": "node scripts/build-extension.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "hygiene": "node scripts/check-hygiene.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.25.12",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.4"
+  }
+}

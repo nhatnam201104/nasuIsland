@@ -1,0 +1,52 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: nasuIsland 0.1.0\n"
+"Report-Msgid-Bugs-To: https://github.com/nhatnam201104/nasuIsland/issues\n"
+"POT-Creation-Date: 2026-12-05 02:00+0700\n"
+"PO-Revision-Date: 2026-12-05 02:00+0700\n"
+"Last-Translator: nhatnam201104 <nhatnam201104@gmail.com>\n"
+"Language-Team: Vietnamese\n"
+"Language: vi\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "nasuIsland"
+msgstr "nasuIsland"
+
+msgid "General"
+msgstr "Chung"
+
+msgid "Surface material"
+msgstr "Chất liệu bề mặt"
+
+msgid "Liquid Glass"
+msgstr "Kính lỏng"
+
+msgid "Classic"
+msgstr "Cổ điển"
+
+msgid "Top bar mode"
+msgstr "Chế độ thanh trên cùng"
+
+msgid "Seamless Full-Width"
+msgstr "Toàn chiều ngang liền mạch"
+
+msgid "Slide Below"
+msgstr "Trượt phía dưới"
+
+msgid "Auto-Hide"
+msgstr "Tự động ẩn"
+
+msgid "Language"
+msgstr "Ngôn ngữ"
+
+msgid "Live Activities"
+msgstr "Hoạt động trực tiếp"
+
+msgid "System Pulse view mode"
+msgstr "Chế độ hiển thị System Pulse"
+
+msgid "Nook Widgets"
+msgstr "Tiện ích Nook"

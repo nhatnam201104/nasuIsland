@@ -1,0 +1,60 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-media-list",
+    "method": "media.listPlayers",
+    "params": {}
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-media-ctrl",
+    "method": "media.control",
+    "params": {
+      "playerId": "org.mpris.MediaPlayer2.spotify",
+      "action": "playPause"
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-media-seek",
+    "method": "media.seek",
+    "params": {
+      "playerId": "org.mpris.MediaPlayer2.spotify",
+      "positionMs": 64500
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "event",
+    "event": "media.state",
+    "payload": {
+      "playerId": "org.mpris.MediaPlayer2.spotify",
+      "identity": "Spotify",
+      "playbackStatus": "playing",
+      "title": "Nắng Ấm Xa Dần",
+      "artist": "Sơn Tùng M-TP",
+      "album": "Single",
+      "artUrl": "file:///tmp/cover.jpg",
+      "positionMs": 64500,
+      "durationMs": 225000,
+      "canControl": true
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "event",
+    "event": "fft.frame",
+    "payload": {
+      "timestampMs": 1796410800123,
+      "bands": [
+        0.12, 0.25, 0.48, 0.63,
+        0.74, 0.82, 0.77, 0.65,
+        0.54, 0.42, 0.36, 0.29,
+        0.22, 0.18, 0.11, 0.06
+      ]
+    }
+  }
+]

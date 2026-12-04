@@ -1,0 +1,57 @@
+/* nasuIsland Aesthetic v3 Baseline: neutral frosted glass and flat monochrome accents only */
+
+.nasu-top-bar {
+  height: 32px;
+  background-color: rgba(18, 20, 24, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(244, 246, 250, 0.94);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0 12px;
+}
+
+.nasu-top-bar--classic {
+  background-color: rgba(14, 15, 18, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.nasu-island-core {
+  background-color: rgba(10, 11, 14, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 2px 14px;
+  spacing: 8px;
+}
+
+.nasu-nook-panel {
+  background-color: rgba(16, 18, 22, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  padding: 16px;
+  spacing: 12px;
+}
+
+.nasu-fft-bar {
+  width: 3px;
+  border-radius: 2px;
+  background-color: rgba(244, 246, 250, 0.88);
+}
+
+.nasu-media-progress-track {
+  height: 4px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-media-progress-fill {
+  height: 4px;
+  border-radius: 2px;
+  background-color: rgba(244, 246, 250, 0.92);
+}
+
+.nasu-hud-pill {
+  background-color: rgba(12, 14, 18, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 4px 12px;
+}

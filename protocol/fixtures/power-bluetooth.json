@@ -1,0 +1,39 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-battery-1",
+    "method": "battery.getState",
+    "params": {}
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "event",
+    "event": "battery.state",
+    "payload": {
+      "percentage": 18.5,
+      "state": "discharging",
+      "lowSticky": true,
+      "timeToEmptySec": 2700
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-bt-list",
+    "method": "bluetooth.listDevices",
+    "params": {}
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "event",
+    "event": "bluetooth.event",
+    "payload": {
+      "address": "AA:BB:CC:DD:EE:FF",
+      "name": "WH-1000XM5",
+      "connected": true,
+      "batteryPercent": 80,
+      "icon": "audio-headphones"
+    }
+  }
+]

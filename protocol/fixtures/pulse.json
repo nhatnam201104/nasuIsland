@@ -1,0 +1,24 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-pulse-1",
+    "method": "pulse.getSnapshot",
+    "params": {}
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "event",
+    "event": "pulse.sample",
+    "payload": {
+      "timestampMs": 1796410801000,
+      "cpuPercent": 24.5,
+      "ramUsedMb": 11264,
+      "ramTotalMb": 32768,
+      "gpuPercent": 12.0,
+      "netRxBps": 1450000,
+      "netTxBps": 320000,
+      "powerWatts": 14.8
+    }
+  }
+]

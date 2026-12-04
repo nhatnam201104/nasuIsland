@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="nasu-island">
+  <schema id="org.gnome.shell.extensions.nasu-island" path="/org/gnome/shell/extensions/nasu-island/">
+    <key name="material" type="s">
+      <choices>
+        <choice value="liquid-glass"/>
+        <choice value="classic"/>
+      </choices>
+      <default>'liquid-glass'</default>
+      <summary>Surface material</summary>
+      <description>Visual material used for the top bar and Dynamic Island surfaces.</description>
+    </key>
+
+    <key name="top-bar-mode" type="s">
+      <choices>
+        <choice value="seamless-full-width"/>
+        <choice value="slide-below"/>
+        <choice value="auto-hide"/>
+      </choices>
+      <default>'seamless-full-width'</default>
+      <summary>Top bar layout mode</summary>
+      <description>Controls how nasuIsland integrates with the GNOME Shell top bar.</description>
+    </key>
+
+    <key name="enabled-monitors" type="as">
+      <default>[]</default>
+      <summary>Enabled monitor connectors</summary>
+      <description>Connector names (for example eDP-1, DP-2) where nasuIsland is active. Empty enables all monitors.</description>
+    </key>
+
+    <key name="language" type="s">
+      <choices>
+        <choice value="vi"/>
+        <choice value="en"/>
+      </choices>
+      <default>'vi'</default>
+      <summary>Interface language</summary>
+      <description>Preferred language for nasuIsland UI labels and Settings Hub.</description>
+    </key>
+
+    <key name="hover-center-half-width-px" type="i">
+      <range min="60" max="320"/>
+      <default>130</default>
+      <summary>Center hover trigger half-width (px)</summary>
+      <description>Half-width in logical pixels around the horizontal center that activates the Island hover zone.</description>
+    </key>
+
+    <key name="hover-delay-ms" type="i">
+      <range min="0" max="1000"/>
+      <default>120</default>
+      <summary>Hover dwell delay (ms)</summary>
+      <description>Delay in milliseconds before hover expands the Island peek state.</description>
+    </key>
+
+    <key name="nook-widgets" type="as">
+      <default>['media', 'volume-mixer', 'lyrics', 'pulse', 'downloads', 'bluetooth']</default>
+      <summary>Enabled Nook widgets</summary>
+      <description>Ordered list of widget identifiers mounted inside the expanded Nook panel.</description>
+    </key>
+
+    <key name="live-activities-enabled" type="b">
+      <default>true</default>
+      <summary>Enable Live Activities</summary>
+      <description>Show live pills for media, battery, Bluetooth, and downloads in the Island core.</description>
+    </key>
+
+    <key name="pulse-view-mode" type="s">
+      <choices>
+        <choice value="cards"/>
+        <choice value="rings"/>
+        <choice value="list"/>
+      </choices>
+      <default>'cards'</default>
+      <summary>System Pulse presentation mode</summary>
+      <description>Layout mode used to display CPU, memory, GPU, network, and power metrics.</description>
+    </key>
+
+    <key name="toggle-nook-shortcut" type="as">
+      <default>['&lt;Super&gt;i']</default>
+      <summary>Toggle Nook keyboard shortcut</summary>
+      <description>Accelerator list used to toggle the expanded Nook panel.</description>
+    </key>
+  </schema>
+</schemalist>

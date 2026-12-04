@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "rootDir": ".",
+    "outDir": ".tmp/test-dist",
+    "noEmit": false
+  },
+  "include": [
+    "protocol/ts/**/*.ts",
+    "extension/src/contracts.ts",
+    "extension/src/core/**/*.ts",
+    "extension/src/widgets/**/*.ts",
+    "extension/tests/**/*.ts",
+    "prefs/src/model.ts",
+    "prefs/tests/**/*.ts"
+  ]
+}
