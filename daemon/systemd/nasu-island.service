@@ -1,16 +1,17 @@
 [Unit]
-Description=nasuIsland Core Daemon (PipeWire, MPRIS2, UPower, BlueZ, System Pulse IPC)
+Description=nasuIsland Core Daemon (PipeWire, MPRIS2, LRCLIB, UPower, BlueZ, System Pulse & Downloads IPC)
 PartOf=graphical-session.target
-After=graphical-session.target pipewire.service
+After=graphical-session.target pipewire.service pipewire-pulse.service wireplumber.service
 
 [Service]
 Type=simple
 ExecStart=%h/.local/bin/nasu-daemon
+RuntimeDirectory=nasu-island
+RuntimeDirectoryMode=0700
 Environment=NASU_ISLAND_SOCKET=%t/nasu-island.sock
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
-PrivateTmp=true
 
 [Install]
 WantedBy=graphical-session.target
