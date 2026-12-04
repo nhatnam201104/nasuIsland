@@ -1,0 +1,22 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "response",
+    "id": "req-bad-1",
+    "ok": false,
+    "error": {
+      "code": "INVALID_PARAMS",
+      "message": "audio.setStreamVolume.volume must be in [0.0, 2.0]"
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "response",
+    "id": "req-missing-1",
+    "ok": false,
+    "error": {
+      "code": "NOT_FOUND",
+      "message": "Stream id 999 not found"
+    }
+  }
+]

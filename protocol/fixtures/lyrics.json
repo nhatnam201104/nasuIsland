@@ -1,0 +1,35 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-lyrics-1",
+    "method": "lyrics.get",
+    "params": {
+      "artist": "Đen",
+      "title": "Mang Tiền Về Cho Mẹ",
+      "album": "Single",
+      "durationSec": 405
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "response",
+    "id": "req-lyrics-1",
+    "ok": true,
+    "result": {
+      "kind": "lyrics.response",
+      "syncedLines": [
+        {
+          "timeMs": 12000,
+          "text": "Mang tiền về cho mẹ"
+        },
+        {
+          "timeMs": 15400,
+          "text": "Đừng mang ưu phiền về cho mẹ"
+        }
+      ],
+      "plainLyrics": "Mang tiền về cho mẹ\nĐừng mang ưu phiền về cho mẹ",
+      "source": "lrclib"
+    }
+  }
+]

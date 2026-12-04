@@ -1,0 +1,49 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-dl-list",
+    "method": "downloads.list",
+    "params": {}
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "event",
+    "event": "downloads.update",
+    "payload": {
+      "items": [
+        {
+          "id": "dl-1",
+          "fileName": "ubuntu-26.04.1-desktop-amd64.iso",
+          "path": "/home/nhatnam/Downloads/ubuntu-26.04.1-desktop-amd64.iso",
+          "bytesReceived": 524288000,
+          "bytesTotal": 5368709120,
+          "status": "active",
+          "updatedAtMs": 1796410802000
+        }
+      ]
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-tray-zip",
+    "method": "tray.compressZip",
+    "params": {
+      "paths": [
+        "/home/nhatnam/Downloads/report.pdf",
+        "/home/nhatnam/Downloads/chart.png"
+      ],
+      "outputPath": "/home/nhatnam/Downloads/bundle.zip"
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-tray-open",
+    "method": "tray.openPath",
+    "params": {
+      "path": "/home/nhatnam/Downloads/bundle.zip"
+    }
+  }
+]

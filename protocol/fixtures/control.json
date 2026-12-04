@@ -1,0 +1,59 @@
+[
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-ping-1",
+    "method": "daemon.ping",
+    "params": {}
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "response",
+    "id": "req-ping-1",
+    "ok": true,
+    "result": {
+      "status": "ok",
+      "daemonVersion": "0.1.0",
+      "protocolVersion": "1.0",
+      "uptimeMs": 4200
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-sub-fft",
+    "method": "stream.subscribe",
+    "params": {
+      "channel": "fft"
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "response",
+    "id": "req-sub-fft",
+    "ok": true,
+    "result": {
+      "channel": "fft",
+      "activeCount": 1
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "request",
+    "id": "req-unsub-fft",
+    "method": "stream.unsubscribe",
+    "params": {
+      "channel": "fft"
+    }
+  },
+  {
+    "protocolVersion": "1.0",
+    "kind": "response",
+    "id": "req-unsub-fft",
+    "ok": true,
+    "result": {
+      "channel": "fft",
+      "activeCount": 0
+    }
+  }
+]
