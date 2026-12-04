@@ -1,15 +1,14 @@
 import GLib from 'gi://GLib';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import {
-  DEFAULT_SETTINGS_SNAPSHOT,
-  SimpleIslandStateBus,
-  WidgetRegistry,
-} from './contracts.js';
 import { LifecycleScope, type TimerDriver } from './core/lifecycle.js';
-import { createIpcClientHandle } from './ipc/index.js';
-import { createShellCoordinator } from './shell/index.js';
-import { registerDefaultWidgets } from './widgets/index.js';
+import {
+  createGnomeRuntimeBridge,
+  createIntegratedNasuIslandApp,
+  loadGnomeRuntimeModules,
+  type GSettingsLike,
+  type IntegratedNasuIslandApp,
+} from './integration/index.js';
 
 function createGjsTimerDriver(): TimerDriver {
   return {
@@ -36,31 +35,55 @@ function createGjsTimerDriver(): TimerDriver {
 
 export default class NasuIslandExtension extends Extension {
   private scope: LifecycleScope | null = null;
+  private app: IntegratedNasuIslandApp | null = null;
 
   public override enable(): void {
+    if (this.scope) {
+      this.disable();
+    }
+
     const scope = new LifecycleScope(createGjsTimerDriver());
-    const bus = new SimpleIslandStateBus(DEFAULT_SETTINGS_SNAPSHOT);
-    const ipc = scope.track(createIpcClientHandle());
-    const registry = scope.track(new WidgetRegistry());
+    let settings: GSettingsLike | null = null;
+    try {
+      settings = this.getSettings();
+    } catch {
+      settings = null;
+    }
 
-    registerDefaultWidgets(registry);
-
-    const coordinator = scope.track(
-      createShellCoordinator({
-        scope,
-        bus,
-        ipc,
-        registry,
-        translate: (msgid) => this.gettext(msgid),
-      }),
-    );
-    coordinator.start();
+    const app = createIntegratedNasuIslandApp({
+      scope,
+      settings,
+      translate: (msgid) => this.gettext(msgid),
+      autoConnectIpc: true,
+    });
+    app.start();
 
     this.scope = scope;
+    this.app = app;
+
+    void loadGnomeRuntimeModules()
+      .then((modules) => {
+        if (!modules || scope.isDisposed || app.isDisposed()) {
+          return;
+        }
+        const bridge = createGnomeRuntimeBridge(modules);
+        if (scope.isDisposed || app.isDisposed()) {
+          bridge.dispose();
+          return;
+        }
+        app.attachRuntimeBridge(bridge);
+      })
+      .catch(() => {
+        // Stay gracefully in headless fallback if GNOME Shell runtime modules are unavailable.
+      });
   }
 
   public override disable(): void {
-    this.scope?.dispose();
+    const activeApp = this.app;
+    const activeScope = this.scope;
+    this.app = null;
     this.scope = null;
+    activeApp?.dispose();
+    activeScope?.dispose();
   }
 }

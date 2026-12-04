@@ -1,0 +1,1105 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  decodeNdjsonLine,
+  encodeNdjsonLine,
+  IPC_PROTOCOL_VERSION,
+  type IpcEvent,
+  type IpcRequest,
+  type IpcResponse,
+  type StreamChannel,
+} from '../../../protocol/ts/index.js';
+import { DEFAULT_SETTINGS_SNAPSHOT, SimpleIslandStateBus } from '../../src/contracts.js';
+import { LifecycleScope, type SignalTarget, type TimerDriver } from '../../src/core/lifecycle.js';
+import type { OsdWindowManagerLike } from '../../src/hud/index.js';
+import {
+  ALL_GSETTINGS_SCHEMA_KEYS,
+  createGnomeRuntimeBridge,
+  createGSettingsBridge,
+  createIntegratedNasuIslandApp,
+  GSETTINGS_SCHEMA_KEYS,
+  readSettingsSnapshot,
+  type GnomeClutterEventLike,
+  type GnomePanelLike,
+  type GnomeRuntimeModules,
+  type GSettingsLike,
+} from '../../src/integration/index.js';
+import {
+  createIpcClientHandle,
+  type IpcTransport,
+  type IpcTransportCallbacks,
+  type IpcTransportConnection,
+  type NasuIpcClient,
+} from '../../src/ipc/index.js';
+import {
+  createHeadlessShellSurfaceAdapter,
+  DEFAULT_DUAL_MONITORS,
+  type GjsActorLike,
+} from '../../src/shell/index.js';
+import {
+  CORE_WIDGET_IDS,
+  type BluetoothWidgetHandle,
+  type FileTrayWidgetHandle,
+  type MediaWidgetHandle,
+  type SystemPulseWidgetHandle,
+  type TimerPomodoroWidgetHandle,
+  type VolumeMixerWidgetHandle,
+} from '../../src/widgets/index.js';
+
+class ControlledTimerDriver implements TimerDriver {
+  private nextId = 1;
+  public readonly timeouts = new Map<number, { readonly delayMs: number; readonly cb: () => void }>();
+  public readonly intervals = new Map<number, { readonly intervalMs: number; readonly cb: () => void }>();
+
+  public scheduleTimeout(delayMs: number, callback: () => void): number {
+    const id = this.nextId++;
+    this.timeouts.set(id, { delayMs, cb: callback });
+    return id;
+  }
+
+  public cancelTimeout(handleId: number): void {
+    this.timeouts.delete(handleId);
+  }
+
+  public scheduleInterval(intervalMs: number, callback: () => void): number {
+    const id = this.nextId++;
+    this.intervals.set(id, { intervalMs, cb: callback });
+    return id;
+  }
+
+  public cancelInterval(handleId: number): void {
+    this.intervals.delete(handleId);
+  }
+
+  public fireNextTimeout(): number | null {
+    const first = this.timeouts.entries().next();
+    if (first.done) {
+      return null;
+    }
+    const [id, entry] = first.value;
+    this.timeouts.delete(id);
+    entry.cb();
+    return id;
+  }
+
+  public tickIntervals(times: number = 1): void {
+    for (let step = 0; step < times; step += 1) {
+      for (const entry of [...this.intervals.values()]) {
+        entry.cb();
+      }
+    }
+  }
+}
+
+class FakeSignalEmitter implements SignalTarget {
+  private nextId = 1;
+  private readonly handlers = new Map<
+    number,
+    { readonly signal: string; readonly handler: (...args: unknown[]) => unknown }
+  >();
+
+  public get activeSignalCount(): number {
+    return this.handlers.size;
+  }
+
+  public connect(signalName: string, handler: (...args: unknown[]) => unknown): number {
+    const id = this.nextId++;
+    this.handlers.set(id, { signal: signalName, handler });
+    return id;
+  }
+
+  public disconnect(connectionId: number): void {
+    this.handlers.delete(connectionId);
+  }
+
+  public emit(signalName: string, ...args: unknown[]): unknown[] {
+    const results: unknown[] = [];
+    for (const entry of [...this.handlers.values()]) {
+      if (entry.signal === signalName) {
+        results.push(entry.handler(this, ...args));
+      }
+    }
+    return results;
+  }
+}
+
+class FakeGSettings extends FakeSignalEmitter implements GSettingsLike {
+  private readonly store = new Map<string, string | number | boolean | string[]>([
+    [GSETTINGS_SCHEMA_KEYS.material, DEFAULT_SETTINGS_SNAPSHOT.material],
+    [GSETTINGS_SCHEMA_KEYS.topBarMode, DEFAULT_SETTINGS_SNAPSHOT.topBarMode],
+    [GSETTINGS_SCHEMA_KEYS.enabledMonitors, [...DEFAULT_SETTINGS_SNAPSHOT.enabledMonitors]],
+    [GSETTINGS_SCHEMA_KEYS.language, DEFAULT_SETTINGS_SNAPSHOT.language],
+    [
+      GSETTINGS_SCHEMA_KEYS.hoverCenterHalfWidthPx,
+      DEFAULT_SETTINGS_SNAPSHOT.hoverCenterHalfWidthPx,
+    ],
+    [GSETTINGS_SCHEMA_KEYS.hoverDelayMs, DEFAULT_SETTINGS_SNAPSHOT.hoverDelayMs],
+    [GSETTINGS_SCHEMA_KEYS.nookWidgets, [...DEFAULT_SETTINGS_SNAPSHOT.nookWidgets]],
+    [GSETTINGS_SCHEMA_KEYS.liveActivitiesEnabled, DEFAULT_SETTINGS_SNAPSHOT.liveActivitiesEnabled],
+    [GSETTINGS_SCHEMA_KEYS.pulseViewMode, DEFAULT_SETTINGS_SNAPSHOT.pulseViewMode],
+    [GSETTINGS_SCHEMA_KEYS.toggleNookShortcut, [...DEFAULT_SETTINGS_SNAPSHOT.toggleNookShortcut]],
+  ]);
+
+  public setRaw(key: string, value: string | number | boolean | readonly string[]): void {
+    const stored: string | number | boolean | string[] =
+      typeof value === 'object' ? [...value] : value;
+    this.store.set(key, stored);
+    this.emit('changed', key);
+  }
+
+  public get_string(key: string): string {
+    const val = this.store.get(key);
+    if (typeof val !== 'string') {
+      throw new Error(`Key ${key} is not a string`);
+    }
+    return val;
+  }
+
+  public get_int(key: string): number {
+    const val = this.store.get(key);
+    if (typeof val !== 'number') {
+      throw new Error(`Key ${key} is not an int`);
+    }
+    return val;
+  }
+
+  public get_boolean(key: string): boolean {
+    const val = this.store.get(key);
+    if (typeof val !== 'boolean') {
+      throw new Error(`Key ${key} is not a boolean`);
+    }
+    return val;
+  }
+
+  public get_strv(key: string): string[] {
+    const val = this.store.get(key);
+    if (!Array.isArray(val)) {
+      throw new Error(`Key ${key} is not a strv`);
+    }
+    return [...val];
+  }
+
+  public set_strv(key: string, value: readonly string[]): boolean {
+    this.store.set(key, [...value]);
+    this.emit('changed', key);
+    return true;
+  }
+}
+
+class InMemoryDaemonTransport implements IpcTransport {
+  public shouldFailConnect = false;
+  public connectAttempts = 0;
+  public readonly rpcLog: IpcRequest['method'][] = [];
+  public readonly serverChannelCounts = new Map<StreamChannel, number>();
+  private callbacks: IpcTransportCallbacks | null = null;
+  private open = false;
+
+  public async connect(
+    _socketPath: string,
+    callbacks: IpcTransportCallbacks,
+  ): Promise<IpcTransportConnection> {
+    this.connectAttempts += 1;
+    if (this.shouldFailConnect) {
+      throw new Error('ENOENT: nasu-daemon socket unavailable');
+    }
+    this.callbacks = callbacks;
+    this.open = true;
+
+    const handleWrite = (chunk: string): void => {
+      if (!this.open) {
+        throw new Error('Transport closed');
+      }
+      for (const line of chunk.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.length === 0) {
+          continue;
+        }
+        const msg = decodeNdjsonLine(trimmed);
+        if (msg.kind === 'request') {
+          this.handleRpc(msg);
+        }
+      }
+    };
+
+    const handleClose = (): void => {
+      if (!this.open) {
+        return;
+      }
+      this.open = false;
+      this.serverChannelCounts.clear();
+      callbacks.onClose('client-disposed');
+    };
+
+    return {
+      get isOpen(): boolean {
+        return true;
+      },
+      write: handleWrite,
+      dispose: handleClose,
+    };
+  }
+
+  public pushEvent(event: IpcEvent): void {
+    if (!this.open || !this.callbacks) {
+      return;
+    }
+    this.callbacks.onData(encodeNdjsonLine(event));
+  }
+
+  private respond(response: IpcResponse): void {
+    if (!this.open || !this.callbacks) {
+      return;
+    }
+    this.callbacks.onData(encodeNdjsonLine(response));
+  }
+
+  private handleRpc(req: IpcRequest): void {
+    this.rpcLog.push(req.method);
+    const ok = (result: Record<string, unknown>): void => {
+      this.respond({
+        protocolVersion: IPC_PROTOCOL_VERSION,
+        kind: 'response',
+        id: req.id,
+        ok: true,
+        result,
+      });
+    };
+
+    switch (req.method) {
+      case 'stream.subscribe': {
+        const channel = req.params.channel;
+        const next = (this.serverChannelCounts.get(channel) ?? 0) + 1;
+        this.serverChannelCounts.set(channel, next);
+        ok({ channel, activeCount: next });
+        return;
+      }
+      case 'stream.unsubscribe': {
+        const channel = req.params.channel;
+        const next = Math.max(0, (this.serverChannelCounts.get(channel) ?? 1) - 1);
+        if (next === 0) {
+          this.serverChannelCounts.delete(channel);
+        } else {
+          this.serverChannelCounts.set(channel, next);
+        }
+        ok({ channel, activeCount: next });
+        return;
+      }
+      case 'media.listPlayers': {
+        ok({
+          players: [
+            {
+              playerId: 'org.mpris.MediaPlayer2.spotify',
+              identity: 'Spotify',
+              playbackStatus: 'playing',
+              title: 'Nasu Nocturne',
+              artist: 'Monochrome Ensemble',
+              album: 'Glass v3',
+              positionMs: 42_000,
+              durationMs: 180_000,
+              canControl: true,
+            },
+          ],
+        });
+        return;
+      }
+      case 'lyrics.get': {
+        ok({
+          source: 'cache',
+          synced: [
+            { timeMs: 0, text: 'Intro' },
+            { timeMs: 30_000, text: 'Quiet glass skyline' },
+          ],
+          plain: null,
+        });
+        return;
+      }
+      case 'pulse.getSnapshot': {
+        ok({
+          timestampMs: 1_700_000_000_000,
+          cpuPercent: 22.5,
+          ramUsedMb: 6_144,
+          ramTotalMb: 16_384,
+          gpuPercent: 12,
+          netRxBps: 512_000,
+          netTxBps: 64_000,
+          powerWatts: 9.4,
+        });
+        return;
+      }
+      case 'audio.listStreams': {
+        ok({
+          streams: [
+            {
+              id: 101,
+              appName: 'Firefox',
+              mediaName: 'Lo-Fi Radio',
+              volume: 0.85,
+              muted: false,
+            },
+          ],
+        });
+        return;
+      }
+      case 'audio.listOutputs': {
+        ok({
+          outputs: [
+            {
+              id: 40,
+              name: 'alsa_output.pci',
+              description: 'Built-in Speakers',
+              isDefault: true,
+              volume: 0.75,
+              muted: false,
+            },
+          ],
+        });
+        return;
+      }
+      case 'downloads.list': {
+        ok({
+          items: [
+            {
+              id: 'dl-1',
+              fileName: 'nasu-release.tar.gz',
+              path: '/home/nhatnam/Downloads/nasu-release.tar.gz',
+              bytesReceived: 5_000_000,
+              bytesTotal: 10_000_000,
+              status: 'active',
+            },
+          ],
+        });
+        return;
+      }
+      case 'bluetooth.listDevices': {
+        ok({
+          devices: [
+            {
+              address: 'AA:BB:CC:DD:EE:FF',
+              name: 'Studio Buds',
+              connected: true,
+              batteryPercent: 84,
+              icon: 'audio-headphones',
+            },
+          ],
+        });
+        return;
+      }
+      case 'battery.getState': {
+        ok({
+          percentage: 78,
+          state: 'discharging',
+          lowSticky: false,
+        });
+        return;
+      }
+      default: {
+        ok({ status: 'ok' });
+      }
+    }
+  }
+}
+
+class FakeStActor extends FakeSignalEmitter implements GjsActorLike {
+  public style_class: string;
+  public visible = true;
+  public text: string;
+  public reactive: boolean;
+  public can_focus: boolean;
+  public x = 0;
+  public y = 0;
+  public width = 0;
+  public height = 0;
+  public destroyed = false;
+  public focusGrabCount = 0;
+  public readonly children: FakeStActor[] = [];
+
+  public constructor(params?: Record<string, unknown>) {
+    super();
+    this.style_class = typeof params?.['style_class'] === 'string' ? params['style_class'] : '';
+    this.text =
+      typeof params?.['text'] === 'string'
+        ? params['text']
+        : typeof params?.['label'] === 'string'
+          ? params['label']
+          : '';
+    this.reactive = Boolean(params?.['reactive']);
+    this.can_focus = Boolean(params?.['can_focus']);
+  }
+
+  public set_position(x: number, y: number): void {
+    this.x = x;
+    this.y = y;
+  }
+
+  public set_size(width: number, height: number): void {
+    this.width = width;
+    this.height = height;
+  }
+
+  public add_child(child: GjsActorLike): void {
+    this.children.push(child as FakeStActor);
+  }
+
+  public remove_child(child: GjsActorLike): void {
+    const idx = this.children.indexOf(child as FakeStActor);
+    if (idx >= 0) {
+      this.children.splice(idx, 1);
+    }
+  }
+
+  public remove_all_children(): void {
+    this.children.length = 0;
+  }
+
+  public get_children(): readonly GjsActorLike[] {
+    return [...this.children];
+  }
+
+  public grab_key_focus(): void {
+    this.focusGrabCount += 1;
+  }
+
+  public destroy(): void {
+    this.destroyed = true;
+  }
+}
+
+function collectStyleClasses(actor: FakeStActor): string[] {
+  const result = [actor.style_class];
+  for (const child of actor.children) {
+    result.push(...collectStyleClasses(child));
+  }
+  return result;
+}
+
+function createFakeGnomeRuntimeHarness() {
+  const chromeActors = new Map<FakeStActor, Record<string, boolean> | undefined>();
+  const allCreatedActors: FakeStActor[] = [];
+  const registeredKeybindings = new Map<string, () => void>();
+  const layoutSignals = new FakeSignalEmitter();
+  const stageSignals = new FakeSignalEmitter();
+  const workspaceSignals = new FakeSignalEmitter();
+
+  const panel: GnomePanelLike = { visible: true, opacity: 255, reactive: true, height: 32 };
+  const panelBox: GnomePanelLike = { visible: true, opacity: 255, reactive: true, height: 32 };
+
+  const osdPassthroughCalls: string[] = [];
+  const originalShow = (
+    _monitorIndex: number,
+    icon: { get_names?(): readonly string[]; to_string?(): string | null } | string | null,
+  ): void => {
+    osdPassthroughCalls.push(typeof icon === 'string' ? icon : (icon?.to_string?.() ?? 'icon'));
+  };
+  const originalShowAll = (
+    icon: { get_names?(): readonly string[]; to_string?(): string | null } | string | null,
+  ): void => {
+    osdPassthroughCalls.push(typeof icon === 'string' ? icon : (icon?.to_string?.() ?? 'icon'));
+  };
+  let osdHideAllCount = 0;
+  const osdManager: OsdWindowManagerLike = {
+    show: originalShow,
+    showAll: originalShowAll,
+    hideAll: () => {
+      osdHideAllCount += 1;
+    },
+  };
+
+  let monitorList: {
+    index: number;
+    connector: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    geometry_scale: number;
+  }[] = [
+    { index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+    { index: 1, connector: 'DP-2', x: 1920, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+  ];
+
+  class TrackedActor extends FakeStActor {
+    public constructor(params?: Record<string, unknown>) {
+      super(params);
+      allCreatedActors.push(this);
+    }
+  }
+
+  const modules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: TrackedActor,
+      Label: TrackedActor,
+      Button: TrackedActor,
+    },
+    Main: {
+      layoutManager: {
+        get monitors() {
+          return monitorList;
+        },
+        primaryIndex: 0,
+        panelBox,
+        addChrome(actor: GjsActorLike, params?: Record<string, boolean>): void {
+          chromeActors.set(actor as FakeStActor, params);
+        },
+        removeChrome(actor: GjsActorLike): void {
+          chromeActors.delete(actor as FakeStActor);
+        },
+        connect: (sig, fn) => layoutSignals.connect(sig, fn),
+        disconnect: (id) => layoutSignals.disconnect(id),
+      },
+      osdWindowManager: osdManager,
+      panel,
+      wm: {
+        addKeybinding(name, _settings, _flags, _modes, handler): void {
+          registeredKeybindings.set(name, handler);
+        },
+        removeKeybinding(name): void {
+          registeredKeybindings.delete(name);
+        },
+      },
+    },
+    Clutter: {
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 5 },
+      KEY_Escape: 0xff1b,
+      EVENT_STOP: true,
+      EVENT_PROPAGATE: false,
+    },
+    Meta: { KeyBindingFlags: { NONE: 0 } },
+    Shell: {
+      ActionMode: { NORMAL: 1, OVERVIEW: 2 },
+      WindowTracker: {
+        get_default: () => ({
+          focus_app: { get_name: () => 'Firefox' },
+        }),
+      },
+    },
+    global: {
+      stage: stageSignals,
+      display: {
+        get_monitor_name: (index: number) => monitorList[index]?.connector ?? null,
+      },
+      workspace_manager: {
+        get_active_workspace_index: () => 0,
+        connect: (sig, fn) => workspaceSignals.connect(sig, fn),
+        disconnect: (id) => workspaceSignals.disconnect(id),
+      },
+    },
+  };
+
+  return {
+    modules,
+    chromeActors,
+    allCreatedActors,
+    registeredKeybindings,
+    layoutSignals,
+    stageSignals,
+    workspaceSignals,
+    panel,
+    panelBox,
+    osdManager,
+    originalShow,
+    originalShowAll,
+    osdPassthroughCalls,
+    getOsdHideAllCount: () => osdHideAllCount,
+    setMonitors(next: typeof monitorList): void {
+      monitorList = next;
+      layoutSignals.emit('monitors-changed');
+    },
+    emitStageMotion(x: number, y: number): unknown[] {
+      const event: GnomeClutterEventLike = {
+        type: () => 3,
+        get_coords: () => [x, y] as const,
+      };
+      return stageSignals.emit('captured-event', event);
+    },
+    emitStageKey(symbol: number): unknown[] {
+      const event: GnomeClutterEventLike = {
+        type: () => 1,
+        get_key_symbol: () => symbol,
+      };
+      return stageSignals.emit('captured-event', event);
+    },
+    emitStageClick(x: number, y: number): unknown[] {
+      const event: GnomeClutterEventLike = {
+        type: () => 5,
+        get_coords: () => [x, y] as const,
+      };
+      return stageSignals.emit('captured-event', event);
+    },
+  };
+}
+
+test('GSettingsBridge: validates/clamps all 10 schema keys, hot-reloads bus, and syncs nook-widgets cleanly', () => {
+  assert.equal(ALL_GSETTINGS_SCHEMA_KEYS.length, 10);
+
+  const scope = new LifecycleScope();
+  const settings = new FakeGSettings();
+  const bus = new SimpleIslandStateBus(DEFAULT_SETTINGS_SNAPSHOT);
+
+  // Verify safe fallback/clamping on invalid or out-of-range inputs.
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.material, 'neon-invalid');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'unknown-mode');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'fr');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hoverCenterHalfWidthPx, 999);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hoverDelayMs, -20);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'pie');
+
+  const validated = readSettingsSnapshot(settings);
+  assert.equal(validated.material, 'liquid-glass');
+  assert.equal(validated.topBarMode, 'seamless-full-width');
+  assert.equal(validated.language, 'vi');
+  assert.equal(validated.hoverCenterHalfWidthPx, 320);
+  assert.equal(validated.hoverDelayMs, 0);
+  assert.equal(validated.pulseViewMode, 'cards');
+
+  const bridge = createGSettingsBridge({ scope, settings, bus });
+  assert.equal(settings.activeSignalCount, 1);
+
+  // Update all 10 GSettings keys live and confirm immediate bus propagation.
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.material, 'classic');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'auto-hide');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.enabledMonitors, ['DP-2', 'DP-2', ' ']);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'en');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hoverCenterHalfWidthPx, 180);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hoverDelayMs, 240);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.nookWidgets, ['timer', 'media', 'pulse']);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.liveActivitiesEnabled, false);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'rings');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.toggleNookShortcut, ['<Super><Shift>n']);
+
+  const snap = bus.getSnapshot().settings;
+  assert.equal(snap.material, 'classic');
+  assert.equal(snap.topBarMode, 'auto-hide');
+  assert.deepEqual(snap.enabledMonitors, ['DP-2']);
+  assert.equal(snap.language, 'en');
+  assert.equal(snap.hoverCenterHalfWidthPx, 180);
+  assert.equal(snap.hoverDelayMs, 240);
+  assert.deepEqual(snap.nookWidgets, ['timer', 'media', 'pulse']);
+  assert.equal(snap.liveActivitiesEnabled, false);
+  assert.equal(snap.pulseViewMode, 'rings');
+  assert.deepEqual(snap.toggleNookShortcut, ['<Super><Shift>n']);
+
+  // Updating nookWidgets via bus writes back to GSettings without recursion.
+  bus.updateSettings({
+    ...snap,
+    nookWidgets: ['pulse', 'timer'],
+  });
+  assert.deepEqual(settings.get_strv(GSETTINGS_SCHEMA_KEYS.nookWidgets), ['pulse', 'timer']);
+
+  scope.dispose();
+  assert.equal(bridge.isDisposed(), true);
+  assert.equal(settings.activeSignalCount, 0);
+  assert.equal(scope.activeCount, 0);
+});
+
+test('Integrated App: demand-driven fft/pulse lifecycle across Nook modes, hot-reload widgets, and offline degradation', async () => {
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.nookWidgets, [...CORE_WIDGET_IDS]);
+  const transport = new InMemoryDaemonTransport();
+  const ipc: NasuIpcClient = createIpcClientHandle({ transport });
+  const surface = createHeadlessShellSurfaceAdapter(DEFAULT_DUAL_MONITORS);
+
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    ipc,
+    surfaceAdapter: surface,
+    monitors: DEFAULT_DUAL_MONITORS,
+    osdManager: null,
+    autoConnectIpc: false,
+  });
+  app.start();
+
+  const connected = await ipc.connect();
+  assert.equal(connected, true);
+
+  // When Nook is closed, demand-driven channels fft & pulse MUST stay at 0.
+  assert.equal(app.coordinator.nook.getMode(), 'closed');
+  assert.equal(ipc.getChannelRefCount('fft'), 0);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.equal(transport.serverChannelCounts.get('fft') ?? 0, 0);
+  assert.equal(transport.serverChannelCounts.get('pulse') ?? 0, 0);
+
+  // Open Nook -> 'nook': both fft and pulse subscribe to 1, and widgets refresh via IPC.
+  app.coordinator.setNookMode('nook');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ipc.getChannelRefCount('fft'), 1);
+  assert.equal(ipc.getChannelRefCount('pulse'), 1);
+  assert.equal(transport.serverChannelCounts.get('fft'), 1);
+  assert.equal(transport.serverChannelCounts.get('pulse'), 1);
+
+  const mediaWidget = app.getMountedWidget<MediaWidgetHandle>('media');
+  const pulseWidget = app.getMountedWidget<SystemPulseWidgetHandle>('pulse');
+  const mixerWidget = app.getMountedWidget<VolumeMixerWidgetHandle>('volume-mixer');
+  const trayWidget = app.getMountedWidget<FileTrayWidgetHandle>('downloads');
+  const btWidget = app.getMountedWidget<BluetoothWidgetHandle>('bluetooth');
+  assert.ok(mediaWidget && pulseWidget && mixerWidget && trayWidget && btWidget);
+  assert.equal(mediaWidget.getState().activePlayer?.title, 'Nasu Nocturne');
+  assert.equal(pulseWidget.getState().latestSample?.cpuPercent, 22.5);
+  assert.equal(mixerWidget.getState().streams.length, 1);
+  assert.equal(trayWidget.getState().downloads.length, 1);
+  assert.equal(btWidget.getState().devices.length, 1);
+
+  // Switch to 'music': fft stays 1, pulse drops to 0.
+  app.coordinator.setNookMode('music');
+  assert.equal(ipc.getChannelRefCount('fft'), 1);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.equal(transport.serverChannelCounts.get('pulse') ?? 0, 0);
+
+  // Switch to 'mixer': both fft and pulse drop to 0, audio refreshed.
+  const audioCallsBefore = transport.rpcLog.filter((m) => m === 'audio.listStreams').length;
+  app.coordinator.setNookMode('mixer');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ipc.getChannelRefCount('fft'), 0);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.ok(transport.rpcLog.filter((m) => m === 'audio.listStreams').length > audioCallsBefore);
+
+  // Switch to 'tray': downloads refreshed, fft/pulse remain 0.
+  const dlCallsBefore = transport.rpcLog.filter((m) => m === 'downloads.list').length;
+  app.coordinator.setNookMode('tray');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ipc.getChannelRefCount('fft'), 0);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.ok(transport.rpcLog.filter((m) => m === 'downloads.list').length > dlCallsBefore);
+
+  // Re-open 'nook', then hot-reload GSettings nook-widgets & pulse-view-mode without leaking subscriptions.
+  app.coordinator.setNookMode('nook');
+  assert.equal(ipc.getChannelRefCount('fft'), 1);
+  assert.equal(ipc.getChannelRefCount('pulse'), 1);
+
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'list');
+  assert.equal(
+    app.getMountedWidget<SystemPulseWidgetHandle>('pulse')?.getState().viewMode,
+    'list',
+  );
+
+  // Disable 'pulse' and reorder remaining widgets via GSettings live -> pulse ref-count drops to 0.
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.nookWidgets, ['timer', 'media', 'bluetooth']);
+  assert.deepEqual(app.registry.getMountedIds(), ['timer', 'media', 'bluetooth']);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.equal(ipc.getChannelRefCount('fft'), 1);
+  assert.equal(transport.serverChannelCounts.get('pulse') ?? 0, 0);
+
+  // Close Nook -> fft drops to 0.
+  app.coordinator.setNookMode('closed');
+  assert.equal(ipc.getChannelRefCount('fft'), 0);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.equal(transport.serverChannelCounts.get('fft') ?? 0, 0);
+
+  app.dispose();
+  assert.equal(ipc.getChannelRefCount('fft'), 0);
+  assert.equal(ipc.getChannelRefCount('pulse'), 0);
+  assert.equal(app.scope.activeCount, 0);
+  assert.equal(timerDriver.timeouts.size, 0);
+  assert.equal(timerDriver.intervals.size, 0);
+
+  // Graceful offline degradation when daemon is not running (0 unhandled rejection).
+  const offlineTransport = new InMemoryDaemonTransport();
+  offlineTransport.shouldFailConnect = true;
+  const offlineApp = createIntegratedNasuIslandApp({
+    timerDriver: new ControlledTimerDriver(),
+    transport: offlineTransport,
+    surfaceAdapter: createHeadlessShellSurfaceAdapter(DEFAULT_DUAL_MONITORS),
+    monitors: DEFAULT_DUAL_MONITORS,
+    osdManager: null,
+    autoConnectIpc: true,
+  });
+  offlineApp.start();
+  offlineApp.coordinator.setNookMode('nook');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(offlineApp.coordinator.getRenderState().ipcConnected, false);
+  offlineApp.dispose();
+  assert.equal(offlineApp.scope.activeCount, 0);
+});
+
+test('Integrated App: Timer/Pomodoro pushes Live Activity with priority ordering and clears on finish/reset/unmount', () => {
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.nookWidgets, ['media', 'timer']);
+
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    surfaceAdapter: createHeadlessShellSurfaceAdapter(DEFAULT_DUAL_MONITORS),
+    monitors: DEFAULT_DUAL_MONITORS,
+    osdManager: null,
+    autoConnectIpc: false,
+    widgets: {
+      timer: {
+        tickIntervalMs: 1_000,
+        initialMode: 'quick-timer',
+        initialQuickMinutes: 1,
+      },
+    },
+  });
+  app.start();
+
+  const timerWidget = app.getMountedWidget<TimerPomodoroWidgetHandle>('timer');
+  assert.ok(timerWidget);
+  assert.equal(app.coordinator.activities.getActiveActivity(), null);
+
+  // Start timer -> pushes timer Live Activity (priority 60) and switches bus to 'activity'.
+  timerWidget.start();
+  const activeTimer = app.coordinator.activities.getActiveActivity();
+  assert.ok(activeTimer);
+  assert.equal(activeTimer.kind, 'timer');
+  assert.equal(activeTimer.priority, 60);
+  assert.equal(app.bus.getSnapshot().mode, 'activity');
+
+  // Higher-priority low battery (priority 100) preempts Timer while Timer stays queued.
+  app.coordinator.activities.handleBatteryState({
+    percentage: 15,
+    state: 'discharging',
+    lowSticky: true,
+  });
+  assert.equal(app.coordinator.activities.getActiveActivity()?.kind, 'battery-low');
+  assert.equal(app.coordinator.activities.getSnapshot().queue.length, 2);
+
+  // Battery recovers -> Timer returns as top Live Activity.
+  app.coordinator.activities.handleBatteryState({
+    percentage: 55,
+    state: 'charging',
+    lowSticky: false,
+  });
+  app.coordinator.activities.dismiss('battery-charge');
+  assert.equal(app.coordinator.activities.getActiveActivity()?.kind, 'timer');
+
+  // Tick timer to completion (60 ticks of 1s) -> Timer Live Activity clears automatically.
+  timerDriver.tickIntervals(60);
+  assert.equal(timerWidget.getState().status, 'completed');
+  assert.equal(app.coordinator.activities.getActiveActivity(), null);
+  assert.equal(app.bus.getSnapshot().mode, 'idle');
+
+  // Restart timer in Pomodoro mode then unmount 'timer' via GSettings -> activity clears cleanly.
+  timerWidget.setMode('pomodoro');
+  timerWidget.start();
+  assert.equal(app.coordinator.activities.getActiveActivity()?.kind, 'timer');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.nookWidgets, ['media']);
+  assert.equal(app.coordinator.activities.getActiveActivity(), null);
+
+  app.dispose();
+  assert.equal(app.scope.activeCount, 0);
+  assert.equal(timerDriver.intervals.size, 0);
+});
+
+test('GNOME Shell 50 Runtime Bridge: 3x enable/disable cycles restore Main.osdWindowManager, Main.panel, keybindings, signals, actors & channels cleanly', async () => {
+  const harness = createFakeGnomeRuntimeHarness();
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.nookWidgets, [...CORE_WIDGET_IDS]);
+
+  for (let cycle = 1; cycle <= 3; cycle += 1) {
+    const timerDriver = new ControlledTimerDriver();
+    const transport = new InMemoryDaemonTransport();
+    const ipc = createIpcClientHandle({ transport });
+    const runtimeBridge = createGnomeRuntimeBridge(harness.modules);
+
+    // Ensure baseline 2 monitors at start of each cycle.
+    harness.setMonitors([
+      { index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+      { index: 1, connector: 'DP-2', x: 1920, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+    ]);
+
+    const app = createIntegratedNasuIslandApp({
+      timerDriver,
+      settings,
+      ipc,
+      runtimeBridge,
+      autoConnectIpc: false,
+    });
+    app.start();
+    await ipc.connect();
+
+    // 1. Multi-monitor chrome actors created with affectsStruts: false, trackFullscreen: true.
+    assert.equal(harness.chromeActors.size, 2);
+    for (const [actor, chromeParams] of harness.chromeActors.entries()) {
+      assert.equal(chromeParams?.['affectsStruts'], false);
+      assert.equal(chromeParams?.['trackFullscreen'], true);
+      assert.equal(actor.can_focus, false);
+      assert.equal(actor.focusGrabCount, 0);
+    }
+
+    // 2. Main.panel coordinated by top-bar-mode without destroying it.
+    assert.equal(harness.panel.visible, false);
+    settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'slide-below');
+    assert.equal(harness.panel.visible, true);
+    settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'seamless-full-width');
+    assert.equal(harness.panel.visible, false);
+
+    // 3. Hover side reveals bar without opening Nook; hover center ±130px + 120ms opens Nook Grid.
+    harness.emitStageMotion(160, 10);
+    assert.equal(app.coordinator.nook.isOpen(), false);
+    harness.emitStageMotion(960, 10);
+    assert.equal(timerDriver.timeouts.size, 1);
+    timerDriver.fireNextTimeout();
+    assert.equal(app.coordinator.nook.isOpen(), true);
+    assert.equal(ipc.getChannelRefCount('fft'), 1);
+    assert.equal(ipc.getChannelRefCount('pulse'), 1);
+
+    // Nook panel chrome actor is mounted alongside the 2 monitor bars.
+    const nookActor = [...harness.chromeActors.keys()].find((a) =>
+      a.style_class.includes('nasu-nook-panel'),
+    );
+    assert.ok(nookActor);
+    const nookClasses = collectStyleClasses(nookActor);
+    assert.ok(nookClasses.some((cls) => cls.includes('nasu-nook-tab--active')));
+    assert.ok(nookClasses.some((cls) => cls.includes('nasu-nook-widget-card')));
+
+    // 4. Escape closes Nook; global toggle-nook-shortcut reopens; outside click closes.
+    const escResults = harness.emitStageKey(0xff1b);
+    assert.equal(escResults.includes(true), true);
+    assert.equal(app.coordinator.nook.isOpen(), false);
+    assert.equal(ipc.getChannelRefCount('fft'), 0);
+    assert.equal(ipc.getChannelRefCount('pulse'), 0);
+
+    const toggleHandler = harness.registeredKeybindings.get(
+      GSETTINGS_SCHEMA_KEYS.toggleNookShortcut,
+    );
+    assert.ok(toggleHandler);
+    toggleHandler();
+    assert.equal(app.coordinator.nook.isOpen(), true);
+
+    harness.emitStageClick(100, 700);
+    assert.equal(app.coordinator.nook.isOpen(), false);
+
+    // 5. Main.osdWindowManager interception (volume boost 135% + brightness 1/64 + other pass-through).
+    assert.equal(app.coordinator.hud.isOsdIntercepted(), true);
+    harness.osdManager.show?.(0, 'audio-volume-high-symbolic', 'Speakers', 1.35, 1.5);
+    const hudActor = [...harness.chromeActors.keys()].find((a) =>
+      a.style_class.includes('nasu-hud-pill'),
+    );
+    assert.ok(hudActor);
+    const hudClasses = collectStyleClasses(hudActor);
+    assert.ok(hudClasses.some((cls) => cls.includes('nasu-hud-volume-segment--overflow')));
+    assert.ok(hudClasses.some((cls) => cls.includes('nasu-hud-value--warning')));
+
+    app.coordinator.hud.adjustBrightness(1, 'fine', 'eDP-1');
+    const brightHud = [...harness.chromeActors.keys()].find((a) =>
+      a.style_class.includes('nasu-hud-pill'),
+    );
+    assert.ok(brightHud);
+    assert.ok(
+      collectStyleClasses(brightHud).some((cls) => cls.includes('nasu-hud-brightness-fill')),
+    );
+
+    const passthroughBefore = harness.osdPassthroughCalls.length;
+    harness.osdManager.show?.(0, 'keyboard-caps-lock-symbolic', 'Caps Lock', 1, 1);
+    assert.equal(harness.osdPassthroughCalls.length, passthroughBefore + 1);
+
+    // 6. Hot-unplug DP-2 via monitors-changed updates mounted connectors cleanly.
+    harness.setMonitors([
+      { index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+    ]);
+    assert.deepEqual(runtimeBridge.surfaceAdapter.getMountedConnectors(), ['eDP-1']);
+
+    // 7. Dispose (disable()) twice idempotently -> 0 leaks & 100% restoration.
+    app.dispose();
+    app.dispose();
+
+    assert.equal(app.scope.activeCount, 0, `cycle ${cycle}: scope activeCount must be 0`);
+    assert.equal(timerDriver.timeouts.size, 0, `cycle ${cycle}: 0 timeouts remaining`);
+    assert.equal(timerDriver.intervals.size, 0, `cycle ${cycle}: 0 intervals remaining`);
+    assert.equal(settings.activeSignalCount, 0, `cycle ${cycle}: 0 GSettings signals remaining`);
+    assert.equal(harness.layoutSignals.activeSignalCount, 0, `cycle ${cycle}: 0 layout signals`);
+    assert.equal(harness.stageSignals.activeSignalCount, 0, `cycle ${cycle}: 0 stage signals`);
+    assert.equal(
+      harness.workspaceSignals.activeSignalCount,
+      0,
+      `cycle ${cycle}: 0 workspace signals`,
+    );
+    assert.equal(harness.chromeActors.size, 0, `cycle ${cycle}: 0 chrome actors remaining`);
+    assert.equal(harness.registeredKeybindings.size, 0, `cycle ${cycle}: 0 keybindings remaining`);
+    assert.equal(ipc.getChannelRefCount('fft'), 0, `cycle ${cycle}: fft ref-count must be 0`);
+    assert.equal(ipc.getChannelRefCount('pulse'), 0, `cycle ${cycle}: pulse ref-count must be 0`);
+    assert.equal(
+      transport.serverChannelCounts.size,
+      0,
+      `cycle ${cycle}: daemon channel map must be empty`,
+    );
+    assert.equal(
+      harness.osdManager.show,
+      harness.originalShow,
+      `cycle ${cycle}: Main.osdWindowManager.show restored`,
+    );
+    assert.equal(
+      harness.osdManager.showAll,
+      harness.originalShowAll,
+      `cycle ${cycle}: Main.osdWindowManager.showAll restored`,
+    );
+    assert.equal(harness.panel.visible, true, `cycle ${cycle}: Main.panel.visible restored`);
+    assert.equal(harness.panel.opacity, 255, `cycle ${cycle}: Main.panel.opacity restored`);
+    assert.equal(harness.panelBox.visible, true, `cycle ${cycle}: panelBox.visible restored`);
+    assert.ok(harness.allCreatedActors.every((actor) => actor.focusGrabCount === 0));
+  }
+});
+
+test('dev-install.sh: dry-run succeeds and staging install produces complete GNOME Shell 50 bundle without touching $HOME or repo schemas/', () => {
+  const repoRoot = process.cwd();
+  const scriptPath = path.join(repoRoot, 'scripts', 'dev-install.sh');
+  assert.ok(fs.existsSync(scriptPath));
+
+  // Verify bash syntax and dry-run unconditionally across all environments.
+  execFileSync('bash', ['-n', scriptPath], { cwd: repoRoot, stdio: 'pipe' });
+  const dryRunTmp = path.join(os.tmpdir(), `nasu-dry-run-${process.pid}-${Date.now()}`);
+  const dryRunOut = execFileSync(
+    'bash',
+    [scriptPath, '--dry-run', '--extension-only', '--staging-dir', dryRunTmp],
+    { cwd: repoRoot, encoding: 'utf8' },
+  );
+  assert.match(dryRunOut, /\[dev-install\]\[dry-run\]/);
+  assert.equal(fs.existsSync(dryRunTmp), false);
+
+  // Full staging verification whenever glib-compile-schemas is present (local + Ubuntu CI).
+  const hasGlibCompile =
+    spawnSync('glib-compile-schemas', ['--version'], { encoding: 'utf8' }).status === 0;
+  if (!hasGlibCompile) {
+    return;
+  }
+
+  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nasu-staging-test-'));
+  try {
+    execFileSync(
+      'bash',
+      [scriptPath, '--extension-only', '--staging-dir', stagingDir],
+      { cwd: repoRoot, stdio: 'pipe' },
+    );
+
+    const expectedArtifacts = [
+      'extension.js',
+      'prefs.js',
+      'metadata.json',
+      'stylesheet.css',
+      path.join('schemas', 'org.gnome.shell.extensions.nasu-island.gschema.xml'),
+      path.join('schemas', 'gschemas.compiled'),
+      path.join('locale', 'vi', 'LC_MESSAGES', 'nasu-island.mo'),
+      path.join('locale', 'en', 'LC_MESSAGES', 'nasu-island.mo'),
+    ];
+    for (const rel of expectedArtifacts) {
+      const full = path.join(stagingDir, rel);
+      assert.ok(fs.existsSync(full), `Missing staged artifact: ${rel}`);
+      assert.ok(fs.statSync(full).size > 0, `Empty staged artifact: ${rel}`);
+    }
+
+    // Confirm generated .mo catalogs start with valid GNU gettext MO magic (0x950412de LE).
+    for (const lang of ['vi', 'en']) {
+      const moPath = path.join(stagingDir, 'locale', lang, 'LC_MESSAGES', 'nasu-island.mo');
+      const header = fs.readFileSync(moPath).subarray(0, 4);
+      const magicLe = header.readUInt32LE(0);
+      assert.equal(magicLe, 0x950412de, `${lang} .mo must carry GNU MO little-endian magic`);
+    }
+
+    // Ensure repo schemas/gschemas.compiled was NOT dirtied.
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, 'schemas', 'gschemas.compiled')),
+      false,
+      'Repository schemas/gschemas.compiled must never be created by dev-install.sh',
+    );
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  }
+  assert.equal(fs.existsSync(stagingDir), false);
+});
