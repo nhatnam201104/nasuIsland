@@ -33,7 +33,10 @@ pub fn validate_mac_address(address: &str) -> Result<String, ProtocolError> {
 
 pub fn bluez_device_dbus_path(address: &str) -> Result<String, ProtocolError> {
     let normalized = validate_mac_address(address)?;
-    Ok(format!("/org/bluez/hci0/dev_{}", normalized.replace(':', "_")))
+    Ok(format!(
+        "/org/bluez/hci0/dev_{}",
+        normalized.replace(':', "_")
+    ))
 }
 
 impl BluezDbusBackend {

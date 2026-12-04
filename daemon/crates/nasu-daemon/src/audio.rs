@@ -622,6 +622,8 @@ Video
         assert_eq!(streams[1].id, 63);
         assert_eq!(streams[1].app_name, "Firefox");
         assert_eq!(streams[1].media_name, "Lo-Fi Radio");
-        assert!(streams.iter().all(|s| !matches!(s.id, 71 | 72 | 79 | 87 | 88)));
+        assert!(streams
+            .iter()
+            .all(|s| !matches!(s.id, 71 | 72 | 79 | 87 | 88)));
     }
 }
