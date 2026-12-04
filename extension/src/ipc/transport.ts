@@ -58,7 +58,7 @@ export interface GjsSocketClientLike {
 export interface GjsGioFacade {
   readonly SocketClient: new () => GjsSocketClientLike;
   readonly UnixSocketAddress: {
-    new (path: string): unknown;
+    readonly new: (path: string) => unknown;
   };
   readonly Cancellable: new () => GjsCancellableLike;
 }
@@ -108,40 +108,136 @@ function encodeUtf8(text: string): Uint8Array {
   return Uint8Array.from(bytes);
 }
 
-function decodeUtf8(bytes: Uint8Array): string {
-  let result = '';
-  let i = 0;
-  while (i < bytes.length) {
-    const b0 = bytes[i] ?? 0;
-    if (b0 < 0x80) {
-      result += String.fromCharCode(b0);
-      i += 1;
-    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
-      const b1 = bytes[i + 1] ?? 0;
-      const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
-      result += String.fromCharCode(cp);
-      i += 2;
-    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
-      const b1 = bytes[i + 1] ?? 0;
-      const b2 = bytes[i + 2] ?? 0;
-      const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
-      result += String.fromCharCode(cp);
-      i += 3;
-    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length) {
-      const b1 = bytes[i + 1] ?? 0;
-      const b2 = bytes[i + 2] ?? 0;
-      const b3 = bytes[i + 3] ?? 0;
-      const cp =
-        (((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)) -
-        0x10000;
-      result += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
-      i += 4;
-    } else {
-      result += '\ufffd';
-      i += 1;
-    }
-  }
-  return result;
+export interface Utf8StreamDecoder {
+  decode(bytes: Uint8Array): string;
+  flush(): string;
+  reset(): void;
+}
+
+const EMPTY_BYTES = new Uint8Array(0);
+
+export function createUtf8StreamDecoder(): Utf8StreamDecoder {
+  let pending: Uint8Array = EMPTY_BYTES;
+
+  const isContinuation = (byte: number): boolean => (byte & 0xc0) === 0x80;
+
+  return {
+    decode(chunk: Uint8Array): string {
+      if (chunk.length === 0) {
+        return '';
+      }
+      let bytes: Uint8Array;
+      if (pending.length === 0) {
+        bytes = chunk;
+      } else {
+        bytes = new Uint8Array(pending.length + chunk.length);
+        bytes.set(pending, 0);
+        bytes.set(chunk, pending.length);
+        pending = EMPTY_BYTES;
+      }
+
+      let result = '';
+      let i = 0;
+      while (i < bytes.length) {
+        const b0 = bytes[i] ?? 0;
+        if (b0 < 0x80) {
+          result += String.fromCharCode(b0);
+          i += 1;
+        } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+          if (i + 1 >= bytes.length) {
+            pending = bytes.slice(i);
+            break;
+          }
+          const b1 = bytes[i + 1] ?? 0;
+          if (!isContinuation(b1)) {
+            result += '\ufffd';
+            i += 1;
+            continue;
+          }
+          const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+          result += String.fromCharCode(cp);
+          i += 2;
+        } else if (b0 >= 0xe0 && b0 <= 0xef) {
+          if (i + 1 < bytes.length) {
+            const b1 = bytes[i + 1] ?? 0;
+            const b1Min = b0 === 0xe0 ? 0xa0 : 0x80;
+            const b1Max = b0 === 0xed ? 0x9f : 0xbf;
+            if (b1 < b1Min || b1 > b1Max) {
+              result += '\ufffd';
+              i += 1;
+              continue;
+            }
+          }
+          if (i + 2 >= bytes.length) {
+            pending = bytes.slice(i);
+            break;
+          }
+          const b1 = bytes[i + 1] ?? 0;
+          const b2 = bytes[i + 2] ?? 0;
+          if (!isContinuation(b2)) {
+            result += '\ufffd';
+            i += 2;
+            continue;
+          }
+          const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+          result += String.fromCharCode(cp);
+          i += 3;
+        } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+          if (i + 1 < bytes.length) {
+            const b1 = bytes[i + 1] ?? 0;
+            const b1Min = b0 === 0xf0 ? 0x90 : 0x80;
+            const b1Max = b0 === 0xf4 ? 0x8f : 0xbf;
+            if (b1 < b1Min || b1 > b1Max) {
+              result += '\ufffd';
+              i += 1;
+              continue;
+            }
+          }
+          if (i + 2 < bytes.length) {
+            const b2 = bytes[i + 2] ?? 0;
+            if (!isContinuation(b2)) {
+              result += '\ufffd';
+              i += 2;
+              continue;
+            }
+          }
+          if (i + 3 >= bytes.length) {
+            pending = bytes.slice(i);
+            break;
+          }
+          const b1 = bytes[i + 1] ?? 0;
+          const b2 = bytes[i + 2] ?? 0;
+          const b3 = bytes[i + 3] ?? 0;
+          if (!isContinuation(b3)) {
+            result += '\ufffd';
+            i += 3;
+            continue;
+          }
+          const cp =
+            (((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)) -
+            0x10000;
+          result += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+          i += 4;
+        } else {
+          result += '\ufffd';
+          i += 1;
+        }
+      }
+      return result;
+    },
+
+    flush(): string {
+      if (pending.length === 0) {
+        return '';
+      }
+      pending = EMPTY_BYTES;
+      return '\ufffd';
+    },
+
+    reset(): void {
+      pending = EMPTY_BYTES;
+    },
+  };
 }
 
 async function loadGjsTransportModules(): Promise<GjsTransportModules | null> {
@@ -190,7 +286,7 @@ export function createGjsUnixSocketTransport(injectedModules?: GjsTransportModul
 
       const { Gio, GLib } = modules;
       const client = new Gio.SocketClient();
-      const address = new Gio.UnixSocketAddress(socketPath);
+      const address = Gio.UnixSocketAddress.new(socketPath);
       const cancellable = new Gio.Cancellable();
 
       const connection = await new Promise<GjsSocketConnectionLike>((resolve, reject) => {
@@ -209,6 +305,7 @@ export function createGjsUnixSocketTransport(injectedModules?: GjsTransportModul
 
       const input = connection.get_input_stream();
       const output = connection.get_output_stream();
+      const utf8Decoder = createUtf8StreamDecoder();
       let open = true;
       let closedNotified = false;
 
@@ -217,6 +314,7 @@ export function createGjsUnixSocketTransport(injectedModules?: GjsTransportModul
           return;
         }
         open = false;
+        utf8Decoder.reset();
         if (!cancellable.is_cancelled()) {
           cancellable.cancel();
         }
@@ -247,10 +345,17 @@ export function createGjsUnixSocketTransport(injectedModules?: GjsTransportModul
               const gbytes = source.read_bytes_finish(res);
               const data = gbytes.toArray();
               if (data.length === 0) {
+                const trailing = utf8Decoder.flush();
+                if (trailing.length > 0) {
+                  callbacks.onData(trailing);
+                }
                 closeInternal('eof');
                 return;
               }
-              callbacks.onData(decodeUtf8(data));
+              const decoded = utf8Decoder.decode(data);
+              if (decoded.length > 0) {
+                callbacks.onData(decoded);
+              }
               scheduleRead();
             } catch (err) {
               if (!open || cancellable.is_cancelled()) {

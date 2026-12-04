@@ -278,8 +278,9 @@ test('IpcClient: handles RPC calls, error responses, ref-counted subscriptions, 
   assert.equal(timerDriver.timeouts.size, 0);
 });
 
-test('GjsUnixSocketTransport: reads UTF-8 chunks, writes NDJSON, and cancels cleanly on dispose', async () => {
+test('GjsUnixSocketTransport: uses Gio.UnixSocketAddress.new, streams split multi-byte UTF-8 chunks without corruption, and cancels cleanly', async () => {
   const written: Uint8Array[] = [];
+  const createdAddressPaths: string[] = [];
   let cancelled = false;
   let closed = false;
   let pendingReadCallback: ((source: GjsInputStreamLike, result: unknown) => void) | null = null;
@@ -292,6 +293,33 @@ test('GjsUnixSocketTransport: reads UTF-8 chunks, writes NDJSON, and cancels cle
       return { toArray: () => result as Uint8Array };
     },
   };
+
+  class GObjectUnixSocketAddressMock {
+    public readonly path: string;
+
+    public constructor(props?: { readonly path?: string }) {
+      if (typeof props !== 'object' || props === null || typeof props.path !== 'string') {
+        throw new TypeError(
+          'Argument to the constructor of UnixSocketAddress should be a plain JS object with properties to set',
+        );
+      }
+      this.path = props.path;
+    }
+
+    public static new(path: string): GObjectUnixSocketAddressMock {
+      createdAddressPaths.push(path);
+      return new GObjectUnixSocketAddressMock({ path });
+    }
+  }
+
+  // Ratchet lock: direct string constructor must throw like gjs 1.88.0 GObject.
+  assert.throws(
+    () =>
+      new (GObjectUnixSocketAddressMock as unknown as new (path: string) => unknown)(
+        '/run/user/1000/invalid.sock',
+      ),
+    TypeError,
+  );
 
   const modules: GjsTransportModules = {
     GLib: {
@@ -307,14 +335,10 @@ test('GjsUnixSocketTransport: reads UTF-8 chunks, writes NDJSON, and cancels cle
           return cancelled;
         }
       },
-      UnixSocketAddress: class {
-        public readonly path: string;
-        public constructor(path: string) {
-          this.path = path;
-        }
-      },
+      UnixSocketAddress: GObjectUnixSocketAddressMock,
       SocketClient: class implements GjsSocketClientLike {
-        public connect_async(_addr: unknown, _cancellable: unknown, callback: (src: GjsSocketClientLike, res: unknown) => void): void {
+        public connect_async(addr: unknown, _cancellable: unknown, callback: (src: GjsSocketClientLike, res: unknown) => void): void {
+          assert.ok(addr instanceof GObjectUnixSocketAddressMock);
           callback(this, 'ok');
         }
         public connect_finish(): ReturnType<GjsSocketClientLike['connect_finish']> {
@@ -349,20 +373,109 @@ test('GjsUnixSocketTransport: reads UTF-8 chunks, writes NDJSON, and cancels cle
     onError: () => undefined,
   });
 
+  assert.deepEqual(createdAddressPaths, ['/run/user/1000/nasu-island.sock']);
+
   conn.write('{"hello":"xin chào"}\n');
   assert.equal(written.length, 1);
 
-  const incomingBytes = new TextEncoder().encode('{"ok":true}\n');
-  const cb = pendingReadCallback as ((source: GjsInputStreamLike, result: unknown) => void) | null;
-  assert.notEqual(cb, null);
-  cb?.(fakeInput, incomingBytes);
-  assert.deepEqual(chunks, ['{"ok":true}\n']);
+  // Split a multi-byte Vietnamese + 4-byte emoji payload across chunk boundaries mid-codepoint.
+  const vietnamesePayload =
+    '{"ok":true,"lyrics":"Đêm nay trời đổ cơn mưa — Tiếng Việt nguyên vẹn 🎵"}\n';
+  const encodedBytes = new TextEncoder().encode(vietnamesePayload);
+  const vietWordOffset = new TextEncoder().encode(
+    '{"ok":true,"lyrics":"Đêm nay trời đổ cơn mưa — Tiếng Vi',
+  ).length;
+  // Cut 1 byte into the 3-byte UTF-8 character 'ệ' (0xe1 0xbb 0x87), and also mid-emoji '🎵' (4-byte).
+  const splitInsideVietnamese = vietWordOffset + 1;
+  const emojiOffset = encodedBytes.length - 6; // inside 4-byte 🎵 before '"}\n'
+
+  const feedChunk = (slice: Uint8Array): void => {
+    const cb = pendingReadCallback;
+    assert.notEqual(cb, null);
+    pendingReadCallback = null;
+    cb?.(fakeInput, slice);
+  };
+
+  feedChunk(encodedBytes.subarray(0, splitInsideVietnamese));
+  feedChunk(encodedBytes.subarray(splitInsideVietnamese, emojiOffset));
+  feedChunk(encodedBytes.subarray(emojiOffset));
+
+  const reassembled = chunks.join('');
+  assert.equal(reassembled, vietnamesePayload);
+  assert.equal(reassembled.includes('\ufffd'), false);
 
   conn.dispose();
   conn.dispose();
   assert.equal(cancelled, true);
   assert.equal(closed, true);
   assert.equal(closeReason, 'disposed');
+});
+
+test('IpcClient: guards against connection closing immediately during connect without emitting connected=true', async () => {
+  const timerDriver = new TestTimerDriver();
+  const scope = new LifecycleScope(timerDriver);
+  let mode: 'sync-close' | 'already-closed' = 'sync-close';
+  let disposeCount = 0;
+  const written: string[] = [];
+
+  const racyTransport: IpcTransport = {
+    async connect(_socketPath, callbacks): Promise<IpcTransportConnection> {
+      let open = true;
+      if (mode === 'sync-close') {
+        open = false;
+        callbacks.onClose('eof-during-connect');
+      } else {
+        open = false;
+      }
+      return {
+        get isOpen(): boolean {
+          return open;
+        },
+        write(data: string): void {
+          written.push(data);
+        },
+        dispose(): void {
+          disposeCount += 1;
+          open = false;
+        },
+      };
+    },
+  };
+
+  const client = scope.track(
+    createIpcClientHandle({
+      scope,
+      transport: racyTransport,
+      socketPath: '/tmp/test-nasu-race.sock',
+      reconnectInitialMs: 500,
+    }),
+  );
+
+  const connectionStates: boolean[] = [];
+  client.onConnectionChange((connected) => connectionStates.push(connected));
+  client.subscribeChannel('media');
+
+  // Case 1: onClose fires synchronously before connect() resolves.
+  const firstResult = await client.connect();
+  assert.equal(firstResult, false);
+  assert.equal(client.isConnected(), false);
+  assert.equal(connectionStates.includes(true), false);
+  assert.equal(written.length, 0);
+  assert.equal(timerDriver.timeouts.size, 1);
+
+  // Case 2: reconnect resolves a connection whose isOpen is already false.
+  mode = 'already-closed';
+  timerDriver.fireNextTimeout();
+  await Promise.resolve();
+  assert.equal(client.isConnected(), false);
+  assert.equal(connectionStates.includes(true), false);
+  assert.equal(written.length, 0);
+  assert.equal(timerDriver.timeouts.size, 1);
+  assert.ok(disposeCount >= 2);
+
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
+  assert.equal(timerDriver.timeouts.size, 0);
 });
 
 test('Lifecycle resilience: 3 consecutive enable/disable cycles with idempotent 3x dispose leave zero leaks', async () => {

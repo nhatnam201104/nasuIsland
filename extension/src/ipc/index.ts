@@ -30,6 +30,7 @@ export {
 } from './framing.js';
 export {
   createGjsUnixSocketTransport,
+  createUtf8StreamDecoder,
   resolveRuntimeSocketPath,
   type GjsByteArrayLike,
   type GjsCancellableLike,
@@ -43,6 +44,7 @@ export {
   type IpcTransport,
   type IpcTransportCallbacks,
   type IpcTransportConnection,
+  type Utf8StreamDecoder,
 } from './transport.js';
 
 export const DEFAULT_RECONNECT_INITIAL_MS = 500;
@@ -267,6 +269,10 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
     cancelReconnectTimer();
     const attempt = (async (): Promise<boolean> => {
       try {
+        let establishedConnection: IpcTransportConnection | null = null;
+        let closedBeforeAttach = false;
+        let earlyCloseReason: string | undefined;
+
         const connection = await transport.connect(socketPath, {
           onData(chunk: string): void {
             if (disposed) {
@@ -278,16 +284,18 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
             });
           },
           onClose(reason?: string): void {
-            if (activeConnection !== connection) {
+            if (!establishedConnection || activeConnection !== establishedConnection) {
+              closedBeforeAttach = true;
+              earlyCloseReason = reason;
               return;
             }
             handleConnectionDrop(reason);
           },
           onError(_error: Error): void {
-            if (activeConnection !== connection) {
+            if (!establishedConnection || activeConnection !== establishedConnection) {
               return;
             }
-            connection.dispose();
+            establishedConnection.dispose();
           },
         });
 
@@ -296,6 +304,13 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
           return false;
         }
 
+        if (!connection.isOpen || closedBeforeAttach) {
+          connection.dispose();
+          handleConnectionDrop(earlyCloseReason ?? 'closed during connect');
+          return false;
+        }
+
+        establishedConnection = connection;
         activeConnection = connection;
         reconnectAttempt = 0;
         notifyConnection(true);

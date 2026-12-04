@@ -196,7 +196,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
         });
       } else {
         entries.delete('battery-low');
-        if (isPlugged && (lastBatteryState !== state.state || state.state === 'full')) {
+        if (isPlugged && lastBatteryState !== state.state) {
           const isFull = state.state === 'full';
           entries.set('battery-charge', {
             id: isFull ? 'battery-full' : 'battery-charging',

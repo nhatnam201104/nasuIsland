@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  BATTERY_CHARGE_TRANSIENT_MS,
   BLUETOOTH_EXPANDED_DURATION_MS,
   createLiveActivitiesController,
   MEDIA_QUICK_PEEK_DURATION_MS,
@@ -162,6 +163,84 @@ test('LiveActivitiesController: enforces priority queue, sticky low battery, BT 
   });
   assert.equal(activities.getActiveActivity(), null);
   assert.equal(bus.getSnapshot().mode, 'idle');
+
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
+  assert.equal(timerDriver.timeouts.size, 0);
+});
+
+test('LiveActivitiesController: triggers Battery Full banner only once across consecutive full events', () => {
+  const timerDriver = new ManualTimerDriver();
+  const scope = new LifecycleScope(timerDriver);
+  const bus = new SimpleIslandStateBus(DEFAULT_SETTINGS_SNAPSHOT);
+  let clockMs = 5_000;
+
+  const activities = scope.track(
+    createLiveActivitiesController(bus, {
+      scope,
+      now: () => {
+        clockMs += 10;
+        return clockMs;
+      },
+    }),
+  );
+  activities.sync();
+
+  let fullBannerTriggers = 0;
+  let lastFullUpdatedAt: number | null = null;
+  activities.onChange((snapshot) => {
+    const active = snapshot.active;
+    if (active?.id === 'battery-full' && active.updatedAtMs !== lastFullUpdatedAt) {
+      lastFullUpdatedAt = active.updatedAtMs;
+      fullBannerTriggers += 1;
+    }
+  });
+
+  // First full event shows Battery Full once and schedules the 4s transient timer.
+  activities.handleBatteryState({
+    percentage: 100,
+    state: 'full',
+    lowSticky: false,
+  });
+  assert.equal(activities.getActiveActivity()?.id, 'battery-full');
+  assert.equal(activities.getActiveActivity()?.leftWing.label, 'Battery Full');
+  assert.equal(fullBannerTriggers, 1);
+  assert.equal(timerDriver.timeouts.size, 1);
+
+  // Second consecutive full event (periodic UPower tick) must NOT re-trigger Battery Full.
+  activities.handleBatteryState({
+    percentage: 100,
+    state: 'full',
+    lowSticky: false,
+  });
+  assert.equal(fullBannerTriggers, 1);
+  assert.equal(timerDriver.timeouts.size, 1);
+
+  // After the 4s transient banner expires, another full tick must still stay silent.
+  assert.equal(timerDriver.fireByDelay(BATTERY_CHARGE_TRANSIENT_MS), true);
+  assert.equal(activities.getActiveActivity(), null);
+  activities.handleBatteryState({
+    percentage: 100,
+    state: 'full',
+    lowSticky: false,
+  });
+  assert.equal(activities.getActiveActivity(), null);
+  assert.equal(fullBannerTriggers, 1);
+  assert.equal(timerDriver.timeouts.size, 0);
+
+  // Unplugging then reaching full again triggers Battery Full once on the real state transition.
+  activities.handleBatteryState({
+    percentage: 98,
+    state: 'discharging',
+    lowSticky: false,
+  });
+  activities.handleBatteryState({
+    percentage: 100,
+    state: 'full',
+    lowSticky: false,
+  });
+  assert.equal(activities.getActiveActivity()?.id, 'battery-full');
+  assert.equal(fullBannerTriggers, 2);
 
   scope.dispose();
   assert.equal(scope.activeCount, 0);
