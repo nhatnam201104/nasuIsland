@@ -326,10 +326,8 @@ fn socket_round_trip_covers_all_18_methods_and_permissions() {
     let outputs = client.send_request("r6", RequestMethod::AudioListOutputs);
     assert!(matches!(outputs, IpcResponse::Ok { .. }));
 
-    let set_default = client.send_request(
-        "r7",
-        RequestMethod::AudioSetDefaultOutput { output_id: 9 },
-    );
+    let set_default =
+        client.send_request("r7", RequestMethod::AudioSetDefaultOutput { output_id: 9 });
     assert!(matches!(set_default, IpcResponse::Ok { .. }));
 
     let unsub = client.send_request(

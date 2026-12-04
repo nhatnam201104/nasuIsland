@@ -253,8 +253,11 @@ pub fn parse_proc_meminfo(raw: &str) -> Option<(u64, u64)> {
     }
 
     let total_kb = mem_total_kb?;
-    let avail_kb = mem_available_kb
-        .unwrap_or_else(|| mem_free_kb.saturating_add(buffers_kb).saturating_add(cached_kb));
+    let avail_kb = mem_available_kb.unwrap_or_else(|| {
+        mem_free_kb
+            .saturating_add(buffers_kb)
+            .saturating_add(cached_kb)
+    });
     let used_kb = total_kb.saturating_sub(avail_kb);
     let total_mb = (total_kb / 1024).max(1);
     let used_mb = (used_kb / 1024).min(total_mb);

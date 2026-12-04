@@ -468,8 +468,7 @@ impl LrclibClient for MockLrclibClient {
         _album: Option<&str>,
         _duration_sec: Option<u64>,
     ) -> Result<Option<LrclibRecord>, ProtocolError> {
-        self.calls
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(self.get_response.clone())
     }
 
@@ -478,8 +477,7 @@ impl LrclibClient for MockLrclibClient {
         _artist: &str,
         _title: &str,
     ) -> Result<Option<LrclibRecord>, ProtocolError> {
-        self.calls
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(self.search_response.clone())
     }
 }
@@ -530,7 +528,10 @@ mod tests {
 
         let raw_search = r#"[{"plainLyrics":"Plain only"},{"syncedLyrics":"[00:01.50]Synced"}]"#;
         let search_rec = parse_lrclib_search_json(raw_search).unwrap().unwrap();
-        assert_eq!(search_rec.synced_lyrics.as_deref(), Some("[00:01.50]Synced"));
+        assert_eq!(
+            search_rec.synced_lyrics.as_deref(),
+            Some("[00:01.50]Synced")
+        );
 
         let cache_dir = env::temp_dir().join(format!("nasu-lyrics-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&cache_dir);

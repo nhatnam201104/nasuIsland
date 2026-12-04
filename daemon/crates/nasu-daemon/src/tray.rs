@@ -313,10 +313,7 @@ impl TrayBackend for MockTrayBackend {
         }
         let out = validate_safe_path(output_path)?;
         write_store_zip(&out, &validated).map_err(|err| {
-            ProtocolError::new(
-                IpcErrorCode::InternalError,
-                format!("zip failed: {err}"),
-            )
+            ProtocolError::new(IpcErrorCode::InternalError, format!("zip failed: {err}"))
         })?;
         Ok((out.to_string_lossy().into_owned(), validated.len()))
     }

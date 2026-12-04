@@ -18,9 +18,7 @@ use nasu_protocol::{
 use crate::audio::{
     encode_audio_output, encode_audio_stream, AudioBackend, AudioService, WpctlAudioBackend,
 };
-use crate::battery::{
-    encode_battery_state, BatteryBackend, BatteryService, LinuxBatteryBackend,
-};
+use crate::battery::{encode_battery_state, BatteryBackend, BatteryService, LinuxBatteryBackend};
 use crate::bluetooth::{encode_bluetooth_device, BluetoothBackend, BluezDbusBackend};
 use crate::downloads::{encode_download_item, DownloadsService};
 use crate::fft::{AudioCaptureSource, FftAnalyzer, PipeWireCaptureSource, FFT_WINDOW_SIZE};
@@ -127,7 +125,11 @@ impl ServerState {
     }
 
     fn stop_sampler(&self, channel: StreamChannel) {
-        let handle = self.samplers.lock().ok().and_then(|mut s| s.remove(&channel));
+        let handle = self
+            .samplers
+            .lock()
+            .ok()
+            .and_then(|mut s| s.remove(&channel));
         if let Some(mut h) = handle {
             h.running.store(false, Ordering::SeqCst);
             if channel == StreamChannel::Fft {
@@ -588,19 +590,19 @@ fn dispatch_request(state: &Arc<ServerState>, client_id: u64, req: IpcRequest) -
                 );
                 result
             }),
-        RequestMethod::TrayCompressZip { paths, output_path } => state
-            .services
-            .tray
-            .compress_zip(&paths, &output_path)
-            .map(|(archive_path, item_count)| {
-                let mut result = BTreeMap::new();
-                result.insert("archivePath".to_string(), JsonValue::String(archive_path));
-                result.insert(
-                    "itemCount".to_string(),
-                    JsonValue::Number(item_count as f64),
-                );
-                result
-            }),
+        RequestMethod::TrayCompressZip { paths, output_path } => {
+            state.services.tray.compress_zip(&paths, &output_path).map(
+                |(archive_path, item_count)| {
+                    let mut result = BTreeMap::new();
+                    result.insert("archivePath".to_string(), JsonValue::String(archive_path));
+                    result.insert(
+                        "itemCount".to_string(),
+                        JsonValue::Number(item_count as f64),
+                    );
+                    result
+                },
+            )
+        }
         RequestMethod::TrayOpenPath { path } => {
             state.services.tray.open_path(&path).map(|opened| {
                 let mut result = BTreeMap::new();
