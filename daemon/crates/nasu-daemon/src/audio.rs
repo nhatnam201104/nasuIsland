@@ -191,17 +191,20 @@ pub fn parse_wpctl_status(raw: &str) -> (Vec<AudioStream>, Vec<AudioOutput>) {
     let mut outputs = Vec::new();
     let mut in_audio = false;
     let mut section = WpctlSection::None;
+    let mut stream_indent: Option<usize> = None;
 
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed == "Audio" {
             in_audio = true;
             section = WpctlSection::AudioOther;
+            stream_indent = None;
             continue;
         }
         if matches!(trimmed, "Video" | "Settings") {
             in_audio = false;
             section = WpctlSection::None;
+            stream_indent = None;
             continue;
         }
         if !in_audio {
@@ -214,14 +217,17 @@ pub fn parse_wpctl_status(raw: &str) -> (Vec<AudioStream>, Vec<AudioOutput>) {
         }
         if cleaned == "Sinks:" {
             section = WpctlSection::AudioSinks;
+            stream_indent = None;
             continue;
         }
         if cleaned == "Streams:" {
             section = WpctlSection::AudioStreams;
+            stream_indent = None;
             continue;
         }
         if cleaned.ends_with(':') {
             section = WpctlSection::AudioOther;
+            stream_indent = None;
             continue;
         }
 
@@ -245,11 +251,19 @@ pub fn parse_wpctl_status(raw: &str) -> (Vec<AudioStream>, Vec<AudioOutput>) {
                 if cleaned.contains('>') || cleaned.contains('<') {
                     continue;
                 }
+                let indent = line_node_indent(line);
+                if stream_indent.is_some_and(|base| indent > base + 1) {
+                    continue;
+                }
                 if let Some((_, id, label, volume, muted)) = parse_wpctl_node_line(cleaned) {
+                    if is_wpctl_port_label(label) {
+                        continue;
+                    }
                     let (app_name, media_name) = split_stream_label(label);
                     if app_name.is_empty() {
                         continue;
                     }
+                    stream_indent.get_or_insert(indent);
                     let icon = infer_icon_name(&app_name);
                     streams.push(AudioStream {
                         id,
@@ -266,6 +280,19 @@ pub fn parse_wpctl_status(raw: &str) -> (Vec<AudioStream>, Vec<AudioOutput>) {
     }
 
     (streams, outputs)
+}
+
+fn line_node_indent(line: &str) -> usize {
+    line.chars()
+        .take_while(|ch| matches!(ch, '│' | '├' | '└' | '─' | '|' | '+' | '-' | ' ' | '\t'))
+        .count()
+}
+
+fn is_wpctl_port_label(label: &str) -> bool {
+    let trimmed = label.trim();
+    trimmed.starts_with("monitor_")
+        || trimmed.starts_with("output_")
+        || trimmed.starts_with("input_")
 }
 
 fn strip_tree_prefix(input: &str) -> &str {
@@ -563,5 +590,38 @@ Video
         assert_eq!(clamped_high, 2.0);
         let clamped_low = service.set_stream_volume(42, -0.5).unwrap();
         assert_eq!(clamped_low, 0.0);
+    }
+
+    #[test]
+    fn filters_pipewire_1_6_2_stream_child_ports() {
+        let sample = "\
+PipeWire 'pipewire-0' [1.6.2]
+
+Audio
+ ├─ Sinks:
+ │  *   47. Built-in Audio Analog Stereo         [vol: 0.72]
+ │
+ └─ Streams:
+        85. GNOME Settings
+             71. monitor_FL
+             79. monitor_FR
+             87. input_FL        < Built-in Audio Analog Stereo:monitor_FL [active]
+             88. input_FR        < Built-in Audio Analog Stereo:monitor_FR [active]
+        63. Firefox - Lo-Fi Radio                [vol: 0.85]
+             72. output_FL       > Built-in Audio:playback_FL [active]
+
+Video
+ ├─ Devices:
+ │      80. Integrated Camera
+";
+        let (streams, outputs) = parse_wpctl_status(sample);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(streams.len(), 2);
+        assert_eq!(streams[0].id, 85);
+        assert_eq!(streams[0].app_name, "GNOME Settings");
+        assert_eq!(streams[1].id, 63);
+        assert_eq!(streams[1].app_name, "Firefox");
+        assert_eq!(streams[1].media_name, "Lo-Fi Radio");
+        assert!(streams.iter().all(|s| !matches!(s.id, 71 | 72 | 79 | 87 | 88)));
     }
 }

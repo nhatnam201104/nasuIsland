@@ -260,6 +260,7 @@ impl DaemonServer {
             while !accept_state.shutdown.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        reap_finished_threads(&mut client_threads);
                         let client_id = accept_state.next_client_id.fetch_add(1, Ordering::SeqCst);
                         let client_state = accept_state.clone();
                         let join = thread::spawn(move || {
@@ -268,6 +269,7 @@ impl DaemonServer {
                         client_threads.push(join);
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        reap_finished_threads(&mut client_threads);
                         thread::sleep(Duration::from_millis(10));
                     }
                     Err(_) => {
@@ -618,11 +620,43 @@ fn dispatch_request(state: &Arc<ServerState>, client_id: u64, req: IpcRequest) -
     }
 }
 
+fn reap_finished_threads(threads: &mut Vec<JoinHandle<()>>) {
+    let mut idx = 0;
+    while idx < threads.len() {
+        if threads[idx].is_finished() {
+            let handle = threads.swap_remove(idx);
+            let _ = handle.join();
+        } else {
+            idx += 1;
+        }
+    }
+}
+
 fn start_sampler(state: Arc<ServerState>, channel: StreamChannel) {
+    let stale_handle = {
+        let Ok(mut samplers) = state.samplers.lock() else {
+            return;
+        };
+        let is_finished = samplers
+            .get(&channel)
+            .map(|h| h.join.as_ref().is_none_or(JoinHandle::is_finished));
+        match is_finished {
+            Some(false) => return,
+            Some(true) => samplers.remove(&channel),
+            None => None,
+        }
+    };
+    if let Some(join) = stale_handle.and_then(|mut stale| stale.join.take()) {
+        let _ = join.join();
+    }
+
     let Ok(mut samplers) = state.samplers.lock() else {
         return;
     };
     if samplers.contains_key(&channel) {
+        return;
+    }
+    if state.shutdown.load(Ordering::Relaxed) || state.active_count(channel) == 0 {
         return;
     }
 

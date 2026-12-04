@@ -202,6 +202,36 @@ impl Default for PipeWireCaptureSource {
     }
 }
 
+pub const PW_CAT_SINK_CAPTURE_PROPS: &str = "{ stream.capture.sink = true }";
+
+pub fn pw_cat_capture_args() -> [&'static str; 8] {
+    [
+        "--record",
+        "--raw",
+        "--format=f32",
+        "--rate=48000",
+        "--channels=1",
+        "-P",
+        PW_CAT_SINK_CAPTURE_PROPS,
+        "-",
+    ]
+}
+
+pub fn decode_f32_le_chunk(
+    raw_buf: &mut [u8],
+    pending_len: &mut usize,
+    bytes_read: usize,
+    out: &mut Vec<f32>,
+) {
+    let total = (*pending_len + bytes_read).min(raw_buf.len());
+    let aligned = total - (total % 4);
+    for chunk in raw_buf[..aligned].as_chunks::<4>().0 {
+        out.push(f32::from_le_bytes(*chunk));
+    }
+    raw_buf.copy_within(aligned..total, 0);
+    *pending_len = total - aligned;
+}
+
 impl PipeWireCaptureSource {
     pub fn new() -> Self {
         Self {
@@ -218,14 +248,7 @@ impl PipeWireCaptureSource {
             return;
         }
         let child_res = Command::new("pw-cat")
-            .args([
-                "--record",
-                "--raw",
-                "--format=f32",
-                "--rate=48000",
-                "--channels=1",
-                "-",
-            ])
+            .args(pw_cat_capture_args())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -246,14 +269,24 @@ impl PipeWireCaptureSource {
 
         let reader_thread = thread::spawn(move || {
             let mut raw_buf = [0u8; FFT_WINDOW_SIZE * 4];
+            let mut pending_len = 0usize;
+            let mut decoded = Vec::with_capacity(FFT_WINDOW_SIZE);
             while running_clone.load(Ordering::Relaxed) {
-                match stdout.read(&mut raw_buf) {
+                match stdout.read(&mut raw_buf[pending_len..]) {
                     Ok(0) | Err(_) => break,
                     Ok(bytes_read) => {
-                        let sample_count = bytes_read / 4;
+                        decoded.clear();
+                        decode_f32_le_chunk(
+                            &mut raw_buf,
+                            &mut pending_len,
+                            bytes_read,
+                            &mut decoded,
+                        );
+                        if decoded.is_empty() {
+                            continue;
+                        }
                         if let Ok(mut ring) = buffer_clone.lock() {
-                            for chunk in raw_buf[..sample_count * 4].as_chunks::<4>().0 {
-                                let sample = f32::from_le_bytes(*chunk);
+                            for &sample in &decoded {
                                 if ring.len() >= FFT_WINDOW_SIZE * 4 {
                                     ring.pop_front();
                                 }
@@ -397,5 +430,48 @@ mod tests {
         let peak2 = f2.bands.iter().copied().fold(0.0_f64, f64::max);
         assert!(peak2 < peak1);
         assert!(peak2 > 0.0);
+    }
+
+    #[test]
+    fn pw_cat_args_capture_output_sink_monitor() {
+        let args = pw_cat_capture_args();
+        assert_eq!(PW_CAT_SINK_CAPTURE_PROPS, "{ stream.capture.sink = true }");
+        assert!(args.contains(&"--record"));
+        assert!(args.contains(&"--raw"));
+        assert!(args.contains(&"--format=f32"));
+        let has_sink_capture = args
+            .windows(2)
+            .any(|pair| pair == ["-P", PW_CAT_SINK_CAPTURE_PROPS]);
+        assert!(has_sink_capture);
+        assert_eq!(args.last().copied(), Some("-"));
+    }
+
+    #[test]
+    fn decodes_unaligned_f32_le_stream_chunks_without_drift_or_nan() {
+        let expected: Vec<f32> = (0..32).map(|i| ((i as f32) - 15.5) * 0.0625).collect();
+        let raw_bytes: Vec<u8> = expected.iter().flat_map(|s| s.to_le_bytes()).collect();
+
+        let mut buf = [0u8; 32];
+        let mut pending_len = 0usize;
+        let mut decoded = Vec::with_capacity(expected.len());
+        let chunk_sizes = [3usize, 5, 7];
+        let mut offset = 0usize;
+        let mut step = 0usize;
+
+        while offset < raw_bytes.len() {
+            let take = chunk_sizes[step % chunk_sizes.len()].min(raw_bytes.len() - offset);
+            let dst = &mut buf[pending_len..pending_len + take];
+            dst.copy_from_slice(&raw_bytes[offset..offset + take]);
+            decode_f32_le_chunk(&mut buf, &mut pending_len, take, &mut decoded);
+            offset += take;
+            step += 1;
+        }
+
+        assert_eq!(pending_len, 0);
+        assert_eq!(decoded.len(), expected.len());
+        for (actual, exp) in decoded.iter().zip(expected.iter()) {
+            assert!(actual.is_finite());
+            assert_eq!(actual.to_bits(), exp.to_bits());
+        }
     }
 }

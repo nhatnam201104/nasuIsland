@@ -1,8 +1,10 @@
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::thread;
 
 use nasu_protocol::{IpcErrorCode, ProtocolError};
 
@@ -56,6 +58,18 @@ impl SystemTrayBackend {
     }
 }
 
+fn build_zip_args(output: &Path, inputs: &[PathBuf]) -> Vec<OsString> {
+    let mut args = Vec::with_capacity(4 + inputs.len());
+    args.push(OsString::from("-r"));
+    args.push(OsString::from("-q"));
+    args.push(OsString::from("-j"));
+    args.push(output.as_os_str().to_os_string());
+    for input in inputs {
+        args.push(input.as_os_str().to_os_string());
+    }
+    args
+}
+
 impl TrayBackend for SystemTrayBackend {
     fn compress_zip(
         &self,
@@ -97,11 +111,23 @@ impl TrayBackend for SystemTrayBackend {
             }
         }
 
-        let mut cmd = Command::new("zip");
-        cmd.args(["-r", "-q", "-j", "--"]).arg(&out);
-        for input in &validated_inputs {
-            cmd.arg(input);
+        if let Ok(meta) = fs::symlink_metadata(&out) {
+            if meta.is_dir() {
+                return Err(ProtocolError::new(
+                    IpcErrorCode::InvalidParams,
+                    "outputPath must be a file path, not a directory",
+                ));
+            }
+            fs::remove_file(&out).map_err(|err| {
+                ProtocolError::new(
+                    IpcErrorCode::InternalError,
+                    format!("failed to replace existing archive: {err}"),
+                )
+            })?;
         }
+
+        let mut cmd = Command::new("zip");
+        cmd.args(build_zip_args(&out, &validated_inputs));
 
         match cmd.output() {
             Ok(res) if res.status.success() => {
@@ -145,7 +171,20 @@ impl TrayBackend for SystemTrayBackend {
                     format!("xdg-open unavailable: {err}"),
                 )
             })?;
-        let _ = child.try_wait();
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => {
+                return Err(ProtocolError::new(
+                    IpcErrorCode::Unavailable,
+                    format!("xdg-open exited with status {status}"),
+                ));
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => {
+                thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+        }
         Ok(true)
     }
 }
@@ -158,7 +197,12 @@ struct ZipEntryRecord {
 }
 
 fn collect_files(path: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
-    if path.is_file() {
+    let meta = fs::symlink_metadata(path)?;
+    let file_type = meta.file_type();
+    if file_type.is_symlink() {
+        return Ok(());
+    }
+    if file_type.is_file() {
         let name = if prefix.is_empty() {
             path.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -169,7 +213,7 @@ fn collect_files(path: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) ->
         out.push((name, path.to_path_buf()));
         return Ok(());
     }
-    if path.is_dir() {
+    if file_type.is_dir() {
         let base = if prefix.is_empty() {
             path.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -179,6 +223,9 @@ fn collect_files(path: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) ->
         };
         for entry in fs::read_dir(path)? {
             let entry = entry?;
+            if entry.file_type()?.is_symlink() {
+                continue;
+            }
             let child_path = entry.path();
             let child_name = format!("{base}/{}", entry.file_name().to_string_lossy());
             collect_files(&child_path, &child_name, out)?;
@@ -366,6 +413,51 @@ mod tests {
         let bytes = fs::read(&archive).unwrap();
         assert!(bytes.starts_with(b"PK\x03\x04"));
         assert!(bytes.windows(4).any(|w| w == b"PK\x05\x06"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_command_args_omit_double_dash_for_info_zip() {
+        let out = PathBuf::from("/tmp/out.zip");
+        let inputs = vec![PathBuf::from("/tmp/a.txt"), PathBuf::from("/tmp/b.txt")];
+        let args = build_zip_args(&out, &inputs);
+        assert!(!args.iter().any(|arg| arg == "--"));
+        assert_eq!(args[0], "-r");
+        assert_eq!(args[1], "-q");
+        assert_eq!(args[2], "-j");
+        assert_eq!(args[3], "/tmp/out.zip");
+        assert_eq!(args[4], "/tmp/a.txt");
+        assert_eq!(args[5], "/tmp/b.txt");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinks_and_avoids_symlink_loops_in_store_zip() {
+        use std::os::unix::fs::symlink;
+
+        let dir = env::temp_dir().join(format!("nasu-tray-symlink-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        fs::create_dir_all(&root).unwrap();
+
+        let real_file = root.join("real.txt");
+        fs::write(&real_file, b"safe payload").unwrap();
+        symlink(&root, root.join("loop")).unwrap();
+        symlink(&real_file, root.join("leak.txt")).unwrap();
+
+        let mut collected = Vec::new();
+        collect_files(&root, "", &mut collected).unwrap();
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].0, "root/real.txt");
+
+        let archive = dir.join("safe.zip");
+        write_store_zip(&archive, &[root]).unwrap();
+        let bytes = fs::read(&archive).unwrap();
+        assert!(bytes.starts_with(b"PK\x03\x04"));
+        assert!(bytes.windows(13).any(|w| w == b"root/real.txt"));
+        assert!(!bytes.windows(4).any(|w| w == b"loop"));
+        assert!(!bytes.windows(8).any(|w| w == b"leak.txt"));
 
         let _ = fs::remove_dir_all(&dir);
     }

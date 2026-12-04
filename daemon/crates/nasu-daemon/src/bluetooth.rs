@@ -12,16 +12,37 @@ pub trait BluetoothBackend: Send + Sync {
 #[derive(Debug, Default)]
 pub struct BluezDbusBackend;
 
+pub fn validate_mac_address(address: &str) -> Result<String, ProtocolError> {
+    let bytes = address.as_bytes();
+    let valid = bytes.len() == 17
+        && bytes.iter().enumerate().all(|(idx, &b)| {
+            if idx % 3 == 2 {
+                b == b':'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        });
+    if !valid {
+        return Err(ProtocolError::new(
+            IpcErrorCode::InvalidParams,
+            format!("invalid bluetooth MAC address: {address}"),
+        ));
+    }
+    Ok(address.to_ascii_uppercase())
+}
+
+pub fn bluez_device_dbus_path(address: &str) -> Result<String, ProtocolError> {
+    let normalized = validate_mac_address(address)?;
+    Ok(format!("/org/bluez/hci0/dev_{}", normalized.replace(':', "_")))
+}
+
 impl BluezDbusBackend {
     pub fn new() -> Self {
         Self
     }
 
     fn read_battery1_percent(address: &str) -> Option<u8> {
-        let dev_path = format!(
-            "/org/bluez/hci0/dev_{}",
-            address.trim().replace(':', "_").to_ascii_uppercase()
-        );
+        let dev_path = bluez_device_dbus_path(address).ok()?;
         let output = Command::new("busctl")
             .args([
                 "get-property",
@@ -59,14 +80,18 @@ impl BluetoothBackend for BluezDbusBackend {
         let mut devices = Vec::with_capacity(pairs.len());
 
         for (address, fallback_name) in pairs {
+            let Ok(normalized_address) = validate_mac_address(&address) else {
+                continue;
+            };
             let info_raw = Command::new("bluetoothctl")
-                .args(["info", &address])
+                .args(["info", &normalized_address])
                 .output()
                 .ok()
                 .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap_or_default();
-            let mut device = parse_bluetoothctl_info(&address, &fallback_name, &info_raw);
+            let mut device =
+                parse_bluetoothctl_info(&normalized_address, &fallback_name, &info_raw);
             if device.battery_percent.is_none() && device.connected {
                 device.battery_percent = Self::read_battery1_percent(&device.address);
             }
@@ -237,5 +262,33 @@ Device AA:BB:CC:DD:EE:FF (public)
         assert_eq!(parse_bluez_battery_property("y 85"), Some(85));
         assert_eq!(parse_bluez_battery_property("y 120"), Some(100));
         assert_eq!(parse_bluez_battery_property("s bad"), None);
+    }
+
+    #[test]
+    fn validates_mac_address_and_rejects_injection_inputs() {
+        assert_eq!(
+            bluez_device_dbus_path("AA:BB:CC:DD:EE:FF").unwrap(),
+            "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"
+        );
+        assert_eq!(
+            bluez_device_dbus_path("01:23:45:67:89:af").unwrap(),
+            "/org/bluez/hci0/dev_01_23_45_67_89_AF"
+        );
+
+        let invalid_cases = [
+            "",
+            "../org/bluez/evil",
+            "AA:BB:../DD:EE:FF",
+            " AA:BB:CC:DD:EE:FF",
+            "AA:BB:CC:DD:EE FF",
+            "AA:BB:CC:DD:EE",
+            "AA:BB:CC:DD:EE:FF:00",
+            "GG:BB:CC:DD:EE:FF",
+            "AA-BB-CC-DD-EE-FF",
+        ];
+        for bad in invalid_cases {
+            let err = bluez_device_dbus_path(bad).unwrap_err();
+            assert_eq!(err.code, IpcErrorCode::InvalidParams);
+        }
     }
 }

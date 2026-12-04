@@ -12,7 +12,6 @@ Environment=NASU_ISLAND_SOCKET=%t/nasu-island.sock
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
-PrivateTmp=true
 
 [Install]
 WantedBy=graphical-session.target
