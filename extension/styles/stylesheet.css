@@ -1,18 +1,79 @@
-/* nasuIsland Aesthetic v3 Baseline: neutral frosted glass and flat monochrome accents only */
+/* nasuIsland Aesthetic v3: neutral frosted liquid-glass and flat monochrome accents only */
 
 .nasu-top-bar {
   height: 32px;
+  margin: 0 6px;
+  padding: 0 12px;
+  border-radius: 12px;
   background-color: rgba(18, 20, 24, 0.72);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   color: rgba(244, 246, 250, 0.94);
   font-size: 13px;
   font-weight: 500;
-  padding: 0 12px;
+  spacing: 12px;
+}
+
+.nasu-top-bar--seamless-full-width {
+  margin: 0 6px;
+  border-radius: 0 0 12px 12px;
+  border-top: 0;
+}
+
+.nasu-top-bar--slide-below {
+  margin: 4px 6px 0 6px;
+  border-radius: 12px;
+}
+
+.nasu-top-bar--auto-hide {
+  margin: 0 6px;
+  border-radius: 0 0 12px 12px;
+}
+
+.nasu-top-bar--hidden {
+  opacity: 0;
+}
+
+.nasu-top-bar--revealed {
+  opacity: 255;
+}
+
+.nasu-top-bar--liquid-glass {
+  background-color: rgba(18, 20, 24, 0.72);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .nasu-top-bar--classic {
   background-color: rgba(14, 15, 18, 0.94);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.nasu-top-bar-left,
+.nasu-top-bar-center,
+.nasu-top-bar-right {
+  spacing: 8px;
+}
+
+.nasu-workspace-pill {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: rgba(244, 246, 250, 0.96);
+  font-size: 12px;
+}
+
+.nasu-app-label {
+  color: rgba(244, 246, 250, 0.9);
+  font-weight: 600;
+}
+
+.nasu-status-cluster {
+  spacing: 8px;
+}
+
+.nasu-status-item {
+  color: rgba(244, 246, 250, 0.88);
+  padding: 2px 6px;
+  border-radius: 8px;
 }
 
 .nasu-island-core {
@@ -23,12 +84,83 @@
   spacing: 8px;
 }
 
+.nasu-island-core--activity {
+  padding: 2px 18px;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-activity-wing {
+  spacing: 6px;
+  color: rgba(244, 246, 250, 0.92);
+  font-size: 12px;
+}
+
+.nasu-activity-card--expanded {
+  background-color: rgba(14, 16, 20, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 8px 14px;
+}
+
+.nasu-activity-pill--compact {
+  border-radius: 12px;
+  padding: 2px 10px;
+}
+
+.nasu-activity--warning {
+  color: rgba(235, 110, 96, 0.96);
+}
+
 .nasu-nook-panel {
   background-color: rgba(16, 18, 22, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 20px;
   padding: 16px;
   spacing: 12px;
+}
+
+.nasu-nook-tabs {
+  spacing: 6px;
+}
+
+.nasu-nook-tab {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 4px 12px;
+  color: rgba(244, 246, 250, 0.78);
+}
+
+.nasu-nook-tab--active {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: rgba(248, 250, 252, 0.98);
+}
+
+.nasu-nook-grid {
+  spacing: 10px;
+}
+
+.nasu-nook-grid--edit {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 14px;
+  padding: 8px;
+}
+
+.nasu-nook-widget-card {
+  background-color: rgba(24, 27, 32, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.nasu-nook-widget-card--dragging {
+  background-color: rgba(34, 38, 46, 0.9);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.nasu-nook-widget-card--hidden {
+  opacity: 110;
 }
 
 .nasu-fft-bar {
@@ -53,5 +185,37 @@
   background-color: rgba(12, 14, 18, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
-  padding: 4px 12px;
+  padding: 6px 14px;
+  spacing: 10px;
+}
+
+.nasu-hud-volume-pills {
+  spacing: 3px;
+}
+
+.nasu-hud-volume-segment {
+  width: 6px;
+  height: 12px;
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-hud-volume-segment--active {
+  background-color: rgba(244, 246, 250, 0.94);
+}
+
+.nasu-hud-volume-segment--overflow {
+  background-color: rgba(226, 98, 84, 0.94);
+}
+
+.nasu-hud-brightness-track {
+  height: 6px;
+  border-radius: 3px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-hud-brightness-fill {
+  height: 6px;
+  border-radius: 3px;
+  background-color: rgba(244, 246, 250, 0.94);
 }
