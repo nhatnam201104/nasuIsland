@@ -219,3 +219,37 @@
   border-radius: 3px;
   background-color: rgba(244, 246, 250, 0.94);
 }
+
+.nasu-island-core-label {
+  color: rgba(244, 246, 250, 0.92);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nasu-nook-widget-title {
+  color: rgba(248, 250, 252, 0.96);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nasu-nook-widget-summary {
+  color: rgba(244, 246, 250, 0.72);
+  font-size: 12px;
+}
+
+.nasu-hud-label {
+  color: rgba(244, 246, 250, 0.88);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nasu-hud-value {
+  color: rgba(248, 250, 252, 0.96);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nasu-hud-value--warning {
+  color: rgba(235, 110, 96, 0.96);
+}
+

@@ -618,6 +618,8 @@ export interface TimerWidgetPluginOptions {
   readonly initialMode?: TimerMode;
   readonly initialQuickMinutes?: number;
   readonly pomodoroConfig?: Partial<PomodoroConfig>;
+  readonly onActivityChange?: (event: TimerLiveActivityEvent) => void;
+  readonly onFinished?: (event: TimerFinishedEvent) => void;
 }
 
 export function createTimerPomodoroWidgetPlugin(
@@ -641,6 +643,12 @@ export function createTimerPomodoroWidgetPlugin(
 
       const viewEmitter = new StateEmitter<TimerPomodoroState>();
       const engineSub = engine.subscribe((next) => viewEmitter.emit(next));
+      const activityOptionSub = options?.onActivityChange
+        ? engine.onLiveActivity(options.onActivityChange)
+        : null;
+      const finishedOptionSub = options?.onFinished
+        ? engine.onFinished(options.onFinished)
+        : null;
       const settingsSub = context.bus.subscribe('settings.changed', () => {
         if (!engine.isDisposed) {
           viewEmitter.emit(engine.getState());
@@ -653,10 +661,27 @@ export function createTimerPomodoroWidgetPlugin(
           return;
         }
         disposed = true;
+        const prevState = engine.getState();
+        const wasActive = prevState.status === 'running' || prevState.status === 'paused';
+        activityOptionSub?.dispose();
+        finishedOptionSub?.dispose();
         engineSub.dispose();
         settingsSub.dispose();
         viewEmitter.clear();
         engine.dispose();
+        if (wasActive && options?.onActivityChange) {
+          options.onActivityChange({
+            active: false,
+            mode: prevState.mode,
+            phase: prevState.phase,
+            status: 'idle',
+            remainingMs: 0,
+            totalMs: prevState.totalMs,
+            progressRatio: 0,
+            formattedTime: formatCountdownMs(0),
+            label: context.translate('Timer'),
+          });
+        }
       };
       context.scope.onDispose(dispose);
 

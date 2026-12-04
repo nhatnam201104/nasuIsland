@@ -7,6 +7,7 @@ import type {
   IpcClientHandle,
   IslandStateBus,
   TranslatorFn,
+  WidgetHandle,
   WidgetRegistry,
 } from '../contracts.js';
 import type { Disposable, LifecycleScope } from '../core/lifecycle.js';
@@ -71,9 +72,13 @@ export {
   type GjsLayoutManagerLike,
   type GjsShellRuntimeModules,
   type GjsStBoxLayoutCtor,
+  type GjsStButtonCtor,
+  type GjsStLabelCtor,
+  type GjsSurfaceAdapterOptions,
   type HeadlessShellSurfaceAdapter,
   type ShellRenderState,
   type ShellSurfaceAdapter,
+  type StatusBarRuntimeInfo,
 } from './surface-adapter.js';
 
 export interface ShellCoordinatorDeps {
@@ -87,12 +92,17 @@ export interface ShellCoordinatorDeps {
   readonly osdManager?: OsdWindowManagerLike | null;
   readonly now?: () => number;
   readonly autoConnectIpc?: boolean;
+  readonly autoUpgradeGjsSurface?: boolean;
+  readonly onWidgetsMounted?: (handles: ReadonlyMap<string, WidgetHandle>) => void;
 }
 
 export interface ShellCoordinator extends Disposable {
   start(): void;
   getMonitorLayouts(): readonly MonitorShellLayout[];
   getRenderState(): ShellRenderState;
+  getMountedWidgetHandles(): ReadonlyMap<string, WidgetHandle>;
+  attachSurfaceAdapter(adapter: ShellSurfaceAdapter): void;
+  requestRender(): void;
   setMonitors(monitors: readonly MonitorGeometry[]): void;
   handlePointerMove(pointerX: number, pointerY: number): HoverZoneSnapshot;
   handlePointerLeave(): HoverZoneSnapshot;
@@ -123,6 +133,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
   const coordinatorScope = deps.scope.createChild();
   let widgetMountScope: LifecycleScope | null = null;
   let lastMountedWidgetIds: readonly string[] = [];
+  let mountedWidgetHandles = new Map<string, WidgetHandle>();
   let ipcConnected = false;
   let started = false;
   let disposed = false;
@@ -146,18 +157,21 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     if (widgetMountScope && sameStringList(lastMountedWidgetIds, widgetIds)) {
       return;
     }
+    mountedWidgetHandles.clear();
     deps.registry.disposeMounted();
     if (widgetMountScope && !widgetMountScope.isDisposed) {
       widgetMountScope.dispose();
     }
     widgetMountScope = coordinatorScope.createChild();
     lastMountedWidgetIds = [...widgetIds];
-    deps.registry.mountEnabled(widgetIds, {
+    const handles = deps.registry.mountEnabled(widgetIds, {
       scope: widgetMountScope,
       bus: deps.bus,
       ipc: deps.ipc,
       translate: deps.translate,
     });
+    mountedWidgetHandles = new Map(handles.map((handle) => [handle.widgetId, handle]));
+    deps.onWidgetsMounted?.(mountedWidgetHandles);
   };
 
   const nook = coordinatorScope.track(
@@ -307,7 +321,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
   };
 
   const maybeUpgradeToGjsSurface = (): void => {
-    if (deps.surfaceAdapter || deps.monitors) {
+    if (deps.surfaceAdapter || deps.monitors || deps.autoUpgradeGjsSurface === false) {
       return;
     }
     void loadGjsShellRuntimeModules()
@@ -357,6 +371,33 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
 
     getRenderState(): ShellRenderState {
       return buildRenderState();
+    },
+
+    getMountedWidgetHandles(): ReadonlyMap<string, WidgetHandle> {
+      return mountedWidgetHandles;
+    },
+
+    attachSurfaceAdapter(adapter: ShellSurfaceAdapter): void {
+      if (disposed) {
+        adapter.dispose();
+        return;
+      }
+      if (surfaceAdapter === adapter) {
+        renderAll();
+        return;
+      }
+      const previousAdapter = surfaceAdapter;
+      surfaceAdapter = adapter;
+      previousAdapter.dispose();
+      const detected = adapter.getMonitors();
+      if (detected.length > 0) {
+        allMonitors = detected;
+      }
+      renderAll();
+    },
+
+    requestRender(): void {
+      renderAll();
     },
 
     setMonitors(monitors: readonly MonitorGeometry[]): void {
@@ -423,6 +464,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       activities.dispose();
       nook.dispose();
       deps.registry.disposeMounted();
+      mountedWidgetHandles.clear();
       surfaceAdapter.dispose();
       if (widgetMountScope && !widgetMountScope.isDisposed) {
         widgetMountScope.dispose();

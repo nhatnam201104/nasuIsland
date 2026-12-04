@@ -65,6 +65,7 @@ export interface HudControllerSnapshot {
 
 export interface HudController extends Disposable {
   sync(): void;
+  attachOsdManager(manager: OsdWindowManagerLike | null): void;
   showVolume(level: number, muted?: boolean, outputLabel?: string): VolumeHudState;
   showBrightness(
     level: number,
@@ -187,6 +188,23 @@ export function createHudController(
       ready = bus.getSnapshot().settings.topBarMode.length > 0;
       if (ready) {
         installOsdInterceptor();
+      }
+      emitSnapshot();
+    },
+
+    attachOsdManager(manager: OsdWindowManagerLike | null): void {
+      if (disposed) {
+        return;
+      }
+      if (osdAdapter) {
+        osdAdapter.restore();
+        osdAdapter = null;
+      }
+      if (manager) {
+        osdAdapter = createOsdInterceptorAdapter(manager);
+        if (ready) {
+          osdAdapter.install(handleInterceptedOsd);
+        }
       }
       emitSnapshot();
     },
