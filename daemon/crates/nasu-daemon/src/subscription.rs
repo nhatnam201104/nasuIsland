@@ -28,6 +28,13 @@ impl SubscriptionRegistry {
         self.active_count(channel) > 0
     }
 
+    pub fn subscribers_for(&self, channel: StreamChannel) -> Vec<u64> {
+        self.subscribers
+            .get(&channel)
+            .map(|set| set.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
     pub fn subscribe(&mut self, client_id: u64, channel: StreamChannel) -> SubscriptionTransition {
         let entry = self.subscribers.entry(channel).or_default();
         let previous = entry.len();
