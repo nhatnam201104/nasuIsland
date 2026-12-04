@@ -1,0 +1,38 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# Rust daemon build artifacts
+target/
+daemon/target/
+
+# GNOME Shell / GSettings / i18n compiled artifacts
+schemas/gschemas.compiled
+*.mo
+*.zip
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa
+id_rsa.pub
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.tmp/
+tmp/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
