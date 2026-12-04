@@ -35,9 +35,8 @@ pub fn compute_fft_magnitudes(real_input: &[f64]) -> Vec<f64> {
     let mut im = vec![0.0; n];
     let bits = n.trailing_zeros();
 
-    for i in 0..n {
+    for (i, &val) in real_input.iter().enumerate() {
         let rev = i.reverse_bits() >> (usize::BITS - bits);
-        let val = real_input[i];
         re[rev] = if val.is_finite() { val } else { 0.0 };
     }
 
@@ -253,9 +252,8 @@ impl PipeWireCaptureSource {
                     Ok(bytes_read) => {
                         let sample_count = bytes_read / 4;
                         if let Ok(mut ring) = buffer_clone.lock() {
-                            for chunk in raw_buf[..sample_count * 4].chunks_exact(4) {
-                                let sample =
-                                    f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                            for chunk in raw_buf[..sample_count * 4].as_chunks::<4>().0 {
+                                let sample = f32::from_le_bytes(*chunk);
                                 if ring.len() >= FFT_WINDOW_SIZE * 4 {
                                     ring.pop_front();
                                 }
