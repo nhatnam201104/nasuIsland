@@ -426,15 +426,20 @@ export class TimerPomodoroEngine implements Disposable {
       return;
     }
     this.stopInterval();
-    const completedWorkSessions =
-      this.state.phase === 'work'
-        ? this.state.completedWorkSessions + 1
-        : this.state.completedWorkSessions;
-    const nextPhase = resolveNextPomodoroPhase(
-      this.state.phase,
-      completedWorkSessions,
-      this.state.pomodoroConfig,
-    );
+    const didRunWorkSession =
+      this.state.phase === 'work' &&
+      (this.state.status === 'running' || this.state.status === 'paused');
+    const completedWorkSessions = didRunWorkSession
+      ? this.state.completedWorkSessions + 1
+      : this.state.completedWorkSessions;
+    const nextPhase =
+      this.state.phase === 'work' && !didRunWorkSession
+        ? 'short-break'
+        : resolveNextPomodoroPhase(
+            this.state.phase,
+            completedWorkSessions,
+            this.state.pomodoroConfig,
+          );
     const totalMs = durationMsFor(
       'pomodoro',
       nextPhase,

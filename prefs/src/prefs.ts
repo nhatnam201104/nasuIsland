@@ -15,6 +15,7 @@ import {
   SettingsHubController,
   TOP_BAR_MODES,
   UI_LANGUAGES,
+  escapePangoMarkup,
   formatMonitorConnectorsCsv,
   parseMonitorConnectorsCsv,
   translatePrefsLabel,
@@ -31,6 +32,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
 
     const t = (msgid: string): string =>
       translatePrefsLabel(snapshot.language, msgid, (key) => this.gettext(key));
+    const tm = (msgid: string): string => escapePangoMarkup(t(msgid));
 
     window.set_default_size?.(760, 620);
     window.set_search_enabled?.(true);
@@ -44,12 +46,12 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const surfaceGroup = new Adw.PreferencesGroup({
-      title: t('Surface & Top Bar'),
-      description: t('Neutral frosted glass styling and top bar integration'),
+      title: tm('Surface & Top Bar'),
+      description: tm('Neutral frosted glass styling and top bar integration'),
     });
 
     const materialRow = new Adw.ComboRow({
-      title: t('Surface material'),
+      title: tm('Surface material'),
       model: Gtk.StringList.new([t('Liquid Glass'), t('Classic')]),
       selected: Math.max(0, SURFACE_MATERIALS.indexOf(snapshot.material)),
     });
@@ -62,7 +64,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const topBarModeRow = new Adw.ComboRow({
-      title: t('Top bar mode'),
+      title: tm('Top bar mode'),
       model: Gtk.StringList.new([
         t('Seamless Full-Width'),
         t('Slide Below'),
@@ -82,13 +84,13 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     surfaceGroup.add(topBarModeRow);
 
     const hoverGroup = new Adw.PreferencesGroup({
-      title: t('Hover Trigger'),
-      description: t('Configure center hover sensitivity on the top bar'),
+      title: tm('Hover Trigger'),
+      description: tm('Configure center hover sensitivity on the top bar'),
     });
 
     const hoverWidthRow = new Adw.SpinRow({
-      title: t('Hover center half-width (px)'),
-      subtitle: t('Logical pixels around the horizontal center (60–320 px)'),
+      title: tm('Hover center half-width (px)'),
+      subtitle: tm('Logical pixels around the horizontal center (60–320 px)'),
       adjustment: new Gtk.Adjustment({
         lower: HOVER_CENTER_HALF_WIDTH_MIN,
         upper: HOVER_CENTER_HALF_WIDTH_MAX,
@@ -107,8 +109,8 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const hoverDelayRow = new Adw.SpinRow({
-      title: t('Hover dwell delay (ms)'),
-      subtitle: t('Delay before expanding the Island peek state (0–1000 ms)'),
+      title: tm('Hover dwell delay (ms)'),
+      subtitle: tm('Delay before expanding the Island peek state (0–1000 ms)'),
       adjustment: new Gtk.Adjustment({
         lower: HOVER_DELAY_MS_MIN,
         upper: HOVER_DELAY_MS_MAX,
@@ -141,14 +143,14 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const monitorsGroup = new Adw.PreferencesGroup({
-      title: t('Monitors'),
-      description: t(
+      title: tm('Monitors'),
+      description: tm(
         'Choose which monitor connectors display nasuIsland. Leave all off to enable on every monitor.',
       ),
     });
 
     const edpRow = new Adw.SwitchRow({
-      title: t('Built-in display (eDP-1)'),
+      title: tm('Built-in display (eDP-1)'),
       active: snapshot.enabledMonitors.includes('eDP-1'),
     });
     edpRow.connect('notify::active', () => {
@@ -159,7 +161,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const dp2Row = new Adw.SwitchRow({
-      title: t('External display (DP-2)'),
+      title: tm('External display (DP-2)'),
       active: snapshot.enabledMonitors.includes('DP-2'),
     });
     dp2Row.connect('notify::active', () => {
@@ -170,7 +172,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const customMonitorsRow = new Adw.EntryRow({
-      title: t('Custom monitor connectors'),
+      title: tm('Custom monitor connectors'),
       text: formatMonitorConnectorsCsv(snapshot.enabledMonitors),
       show_apply_button: true,
     });
@@ -186,13 +188,13 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     monitorsGroup.add(customMonitorsRow);
 
     const nookGroup = new Adw.PreferencesGroup({
-      title: t('Nook & Live Activities'),
-      description: t('Enable, disable, and reorder widgets shown in the expanded Nook'),
+      title: tm('Nook & Live Activities'),
+      description: tm('Enable, disable, and reorder widgets shown in the expanded Nook'),
     });
 
     const liveActivitiesRow = new Adw.SwitchRow({
-      title: t('Live Activities'),
-      subtitle: t('Show live pills for media, battery, Bluetooth, timer, and downloads'),
+      title: tm('Live Activities'),
+      subtitle: tm('Show live pills for media, battery, Bluetooth, timer, and downloads'),
       active: snapshot.liveActivitiesEnabled,
     });
     liveActivitiesRow.connect('notify::active', () => {
@@ -203,7 +205,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const pulseViewRow = new Adw.ComboRow({
-      title: t('System Pulse view mode'),
+      title: tm('System Pulse view mode'),
       model: Gtk.StringList.new([
         t('Cards (40-sample chart)'),
         t('Rings'),
@@ -223,7 +225,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     nookGroup.add(pulseViewRow);
 
     const widgetsGroup = new Adw.PreferencesGroup({
-      title: t('Nook Widgets'),
+      title: tm('Nook Widgets'),
     });
 
     const widgetRowMap = new Map<
@@ -238,8 +240,8 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
 
     for (const descriptor of AVAILABLE_NOOK_WIDGETS) {
       const row = new Adw.ActionRow({
-        title: t(descriptor.titleKey),
-        subtitle: descriptor.id,
+        title: tm(descriptor.titleKey),
+        subtitle: escapePangoMarkup(descriptor.id),
       });
 
       const controlsBox = new Gtk.Box({
@@ -303,11 +305,11 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
 
     const shortcutsGroup = new Adw.PreferencesGroup({
-      title: t('Keyboard Shortcuts'),
+      title: tm('Keyboard Shortcuts'),
     });
 
     const shortcutRow = new Adw.EntryRow({
-      title: t('Toggle Nook shortcut'),
+      title: tm('Toggle Nook shortcut'),
       text: snapshot.toggleNookShortcut[0] ?? '',
       show_apply_button: true,
     });
@@ -317,17 +319,17 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       }
       const res = controller.setToggleNookShortcut(shortcutRow.text);
       if (!res.ok) {
-        window.add_toast?.(new Adw.Toast({ title: t('Invalid shortcut format'), timeout: 3 }));
+        window.add_toast?.(new Adw.Toast({ title: tm('Invalid shortcut format'), timeout: 3 }));
       }
     });
     shortcutsGroup.add(shortcutRow);
 
     const languageGroup = new Adw.PreferencesGroup({
-      title: t('Interface Language'),
+      title: tm('Interface Language'),
     });
 
     const languageRow = new Adw.ComboRow({
-      title: t('Language'),
+      title: tm('Language'),
       model: Gtk.StringList.new([t('Vietnamese'), t('English')]),
       selected: Math.max(0, UI_LANGUAGES.indexOf(snapshot.language)),
     });
@@ -341,12 +343,12 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     languageGroup.add(languageRow);
 
     const resetGroup = new Adw.PreferencesGroup({
-      title: t('Reset'),
+      title: tm('Reset'),
     });
 
     const resetRow = new Adw.ActionRow({
-      title: t('Reset to Defaults'),
-      subtitle: t('Restore all 10 nasuIsland settings to their default values'),
+      title: tm('Reset to Defaults'),
+      subtitle: tm('Restore all 10 nasuIsland settings to their default values'),
     });
     const resetButton = new Gtk.Button({
       label: t('Reset to Defaults'),
@@ -355,7 +357,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
     resetButton.connect('clicked', () => {
       controller.resetAllToDefaults();
-      window.add_toast?.(new Adw.Toast({ title: t('Settings restored to defaults'), timeout: 3 }));
+      window.add_toast?.(new Adw.Toast({ title: tm('Settings restored to defaults'), timeout: 3 }));
     });
     resetRow.add_suffix(resetButton);
     resetGroup.add(resetRow);
@@ -396,67 +398,73 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
           entry.toggle.active = enabled;
           entry.upBtn.sensitive = enabled && idx > 0;
           entry.downBtn.sensitive = enabled && idx < next.nookWidgets.length - 1;
-          entry.row.subtitle = enabled ? `#${idx + 1} · ${descriptor.id}` : descriptor.id;
+          entry.row.subtitle = escapePangoMarkup(
+            enabled ? `#${idx + 1} · ${descriptor.id}` : descriptor.id,
+          );
         }
 
         if (languageChanged) {
           appearancePage.title = t('Appearance & Top Bar');
-          surfaceGroup.title = t('Surface & Top Bar');
-          surfaceGroup.description = t('Neutral frosted glass styling and top bar integration');
-          materialRow.title = t('Surface material');
+          surfaceGroup.title = tm('Surface & Top Bar');
+          surfaceGroup.description = tm('Neutral frosted glass styling and top bar integration');
+          materialRow.title = tm('Surface material');
           materialRow.model = Gtk.StringList.new([t('Liquid Glass'), t('Classic')]);
           materialRow.selected = Math.max(0, SURFACE_MATERIALS.indexOf(next.material));
-          topBarModeRow.title = t('Top bar mode');
+          topBarModeRow.title = tm('Top bar mode');
           topBarModeRow.model = Gtk.StringList.new([
             t('Seamless Full-Width'),
             t('Slide Below'),
             t('Auto-Hide'),
           ]);
           topBarModeRow.selected = Math.max(0, TOP_BAR_MODES.indexOf(next.topBarMode));
-          hoverGroup.title = t('Hover Trigger');
-          hoverGroup.description = t('Configure center hover sensitivity on the top bar');
-          hoverWidthRow.title = t('Hover center half-width (px)');
-          hoverWidthRow.subtitle = t('Logical pixels around the horizontal center (60–320 px)');
-          hoverDelayRow.title = t('Hover dwell delay (ms)');
-          hoverDelayRow.subtitle = t('Delay before expanding the Island peek state (0–1000 ms)');
+          hoverGroup.title = tm('Hover Trigger');
+          hoverGroup.description = tm('Configure center hover sensitivity on the top bar');
+          hoverWidthRow.title = tm('Hover center half-width (px)');
+          hoverWidthRow.subtitle = tm('Logical pixels around the horizontal center (60–320 px)');
+          hoverDelayRow.title = tm('Hover dwell delay (ms)');
+          hoverDelayRow.subtitle = tm('Delay before expanding the Island peek state (0–1000 ms)');
 
           monitorsPage.title = t('Monitors & Nook');
-          monitorsGroup.title = t('Monitors');
-          monitorsGroup.description = t(
+          monitorsGroup.title = tm('Monitors');
+          monitorsGroup.description = tm(
             'Choose which monitor connectors display nasuIsland. Leave all off to enable on every monitor.',
           );
-          edpRow.title = t('Built-in display (eDP-1)');
-          dp2Row.title = t('External display (DP-2)');
-          customMonitorsRow.title = t('Custom monitor connectors');
-          nookGroup.title = t('Nook & Live Activities');
-          nookGroup.description = t('Enable, disable, and reorder widgets shown in the expanded Nook');
-          liveActivitiesRow.title = t('Live Activities');
-          liveActivitiesRow.subtitle = t(
+          edpRow.title = tm('Built-in display (eDP-1)');
+          dp2Row.title = tm('External display (DP-2)');
+          customMonitorsRow.title = tm('Custom monitor connectors');
+          nookGroup.title = tm('Nook & Live Activities');
+          nookGroup.description = tm('Enable, disable, and reorder widgets shown in the expanded Nook');
+          liveActivitiesRow.title = tm('Live Activities');
+          liveActivitiesRow.subtitle = tm(
             'Show live pills for media, battery, Bluetooth, timer, and downloads',
           );
-          pulseViewRow.title = t('System Pulse view mode');
+          pulseViewRow.title = tm('System Pulse view mode');
           pulseViewRow.model = Gtk.StringList.new([
             t('Cards (40-sample chart)'),
             t('Rings'),
             t('List'),
           ]);
           pulseViewRow.selected = Math.max(0, PULSE_VIEW_MODES.indexOf(next.pulseViewMode));
-          widgetsGroup.title = t('Nook Widgets');
+          widgetsGroup.title = tm('Nook Widgets');
           for (const descriptor of AVAILABLE_NOOK_WIDGETS) {
             const entry = widgetRowMap.get(descriptor.id);
             if (entry) {
-              entry.row.title = t(descriptor.titleKey);
+              entry.row.title = tm(descriptor.titleKey);
+              entry.upBtn.tooltip_text = t('Move up');
+              entry.downBtn.tooltip_text = t('Move down');
             }
           }
 
           shortcutsPage.title = t('Shortcuts & Language');
-          shortcutsGroup.title = t('Keyboard Shortcuts');
-          shortcutRow.title = t('Toggle Nook shortcut');
-          languageGroup.title = t('Interface Language');
-          languageRow.title = t('Language');
-          resetGroup.title = t('Reset');
-          resetRow.title = t('Reset to Defaults');
-          resetRow.subtitle = t('Restore all 10 nasuIsland settings to their default values');
+          shortcutsGroup.title = tm('Keyboard Shortcuts');
+          shortcutRow.title = tm('Toggle Nook shortcut');
+          languageGroup.title = tm('Interface Language');
+          languageRow.title = tm('Language');
+          languageRow.model = Gtk.StringList.new([t('Vietnamese'), t('English')]);
+          languageRow.selected = Math.max(0, UI_LANGUAGES.indexOf(next.language));
+          resetGroup.title = tm('Reset');
+          resetRow.title = tm('Reset to Defaults');
+          resetRow.subtitle = tm('Restore all 10 nasuIsland settings to their default values');
           resetButton.label = t('Reset to Defaults');
         }
       } finally {

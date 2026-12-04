@@ -603,7 +603,7 @@ export function createMediaWidgetPlugin(): TypedWidgetPlugin<MediaWidgetHandle> 
   return {
     id: MEDIA_WIDGET_ID,
     titleKey: 'Media',
-    requiredChannels: ['media', 'fft'],
+    requiredChannels: ['media'],
     mount(context: WidgetMountContext): MediaWidgetHandle {
       const controller = new MediaLyricsController(MEDIA_WIDGET_ID, 'Media', context, true);
       return {

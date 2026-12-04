@@ -620,6 +620,68 @@ test('Timer & Pomodoro (#11): state machine, minute scroll ruler, Live Activity 
   assert.equal(scope.activeCount, 0);
 });
 
+test('Timer & Pomodoro (#11): skipPhase while idle does not increment completedWorkSessions', () => {
+  const ipc = new FakeIpcClient();
+  const timerDriver = new FakeTimerDriver();
+  const { scope, ctx } = createContext(ipc, timerDriver);
+
+  const widget = createTimerPomodoroWidgetPlugin({
+    tickIntervalMs: 60_000,
+    initialMode: 'pomodoro',
+    pomodoroConfig: {
+      workMinutes: 2,
+      shortBreakMinutes: 1,
+      longBreakMinutes: 3,
+      cyclesBeforeLongBreak: 2,
+    },
+  }).mount(ctx);
+
+  // Idle work phase skipped before starting: transitions phase without counting a completed work session
+  assert.equal(widget.getState().phase, 'work');
+  assert.equal(widget.getState().status, 'idle');
+  assert.equal(widget.getState().completedWorkSessions, 0);
+
+  widget.skipPhase();
+  assert.equal(widget.getState().phase, 'short-break');
+  assert.equal(widget.getState().status, 'idle');
+  assert.equal(widget.getState().completedWorkSessions, 0);
+
+  // Skipping break returns to idle work without changing count
+  widget.skipPhase();
+  assert.equal(widget.getState().phase, 'work');
+  assert.equal(widget.getState().completedWorkSessions, 0);
+
+  // Running work session skipped manually DOES count as completed
+  widget.start();
+  assert.equal(widget.getState().status, 'running');
+  widget.skipPhase();
+  assert.equal(widget.getState().phase, 'short-break');
+  assert.equal(widget.getState().completedWorkSessions, 1);
+
+  // Paused work session skipped manually DOES count and reaches long-break at cycle 2
+  widget.skipPhase();
+  assert.equal(widget.getState().phase, 'work');
+  widget.start();
+  widget.pause();
+  assert.equal(widget.getState().status, 'paused');
+  widget.skipPhase();
+  assert.equal(widget.getState().completedWorkSessions, 2);
+  assert.equal(widget.getState().phase, 'long-break');
+
+  // After returning to idle work at 2 completed sessions, skipping idle work still must not increment or jump to long-break
+  widget.skipPhase();
+  assert.equal(widget.getState().phase, 'work');
+  assert.equal(widget.getState().status, 'idle');
+  widget.skipPhase();
+  assert.equal(widget.getState().completedWorkSessions, 2);
+  assert.equal(widget.getState().phase, 'short-break');
+
+  widget.dispose();
+  scope.dispose();
+  assert.equal(timerDriver.activeIntervalCount, 0);
+  assert.equal(scope.activeCount, 0);
+});
+
 test('Aesthetic v3 guard: widget color tokens contain zero AI neon hues or CSS gradients', () => {
   const serialized = JSON.stringify(AESTHETIC_V3_TOKENS);
   assert.equal(/#(a855f7|ec4899|8b5cf6|d946ef|c026d3|9333ea|7c3aed|f472b6)/i.test(serialized), false);

@@ -239,6 +239,10 @@ export function translatePrefsLabel(
   return gettextFallback ? gettextFallback(msgid) : msgid;
 }
 
+export function escapePangoMarkup(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 export function normalizeSurfaceMaterial(value: string): PrefsSurfaceMaterial {
   return (SURFACE_MATERIALS as readonly string[]).includes(value)
     ? (value as PrefsSurfaceMaterial)

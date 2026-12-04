@@ -35,6 +35,7 @@ declare module 'gi://Gtk' {
   export class Widget {
     public sensitive: boolean;
     public visible: boolean;
+    public tooltip_text: string;
     public add_css_class(cssClass: string): void;
     public remove_css_class(cssClass: string): void;
   }

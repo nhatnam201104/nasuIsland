@@ -425,7 +425,7 @@ export function createSystemPulseWidgetPlugin(): TypedWidgetPlugin<SystemPulseWi
   return {
     id: SYSTEM_PULSE_WIDGET_ID,
     titleKey: 'System Pulse',
-    requiredChannels: ['pulse'],
+    requiredChannels: [],
     mount(context: WidgetMountContext): SystemPulseWidgetHandle {
       const controller = new SystemPulseController(context);
       return {

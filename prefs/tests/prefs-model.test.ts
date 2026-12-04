@@ -14,6 +14,7 @@ import {
   SettingsHubController,
   clampHoverCenterHalfWidth,
   clampHoverDelayMs,
+  escapePangoMarkup,
   formatMonitorConnectorsCsv,
   isValidShortcutAccelerator,
   moveNookWidget,
@@ -308,4 +309,46 @@ test('i18n parity: po/vi.po, po/en.po, and prefs fallback catalogs stay 100% syn
   assert.equal(viPo.get('Seamless Full-Width'), 'Thanh dài liền mạch');
   assert.equal(translatePrefsLabel('vi', 'Seamless Full-Width'), 'Thanh dài liền mạch');
   assert.equal(translatePrefsLabel('en', 'Seamless Full-Width'), 'Seamless Full-Width');
+});
+
+test('escapePangoMarkup: escapes &, <, > safely for GTK4/Adwaita markup labels in vi and en', () => {
+  assert.equal(escapePangoMarkup(''), '');
+  assert.equal(escapePangoMarkup('Plain label 123'), 'Plain label 123');
+  assert.equal(escapePangoMarkup('A & B <C> "D"'), 'A &amp; B &lt;C&gt; "D"');
+
+  // Vietnamese group & row titles containing raw ampersands
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'Surface & Top Bar')),
+    'Bề mặt &amp; Thanh trên cùng',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'Nook & Live Activities')),
+    'Nook &amp; Hoạt động trực tiếp',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'Timer & Pomodoro')),
+    'Hẹn giờ &amp; Pomodoro',
+  );
+
+  // English counterparts and angle-bracket accelerator strings
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('en', 'Surface & Top Bar')),
+    'Surface &amp; Top Bar',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('en', 'Nook & Live Activities')),
+    'Nook &amp; Live Activities',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('en', 'Timer & Pomodoro')),
+    'Timer &amp; Pomodoro',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'GTK accelerator format such as <Super>i')),
+    'Định dạng phím tắt GTK như &lt;Super&gt;i',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('en', 'GTK accelerator format such as <Super>i')),
+    'GTK accelerator format such as &lt;Super&gt;i',
+  );
 });
