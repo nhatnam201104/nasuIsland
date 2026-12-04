@@ -50,3 +50,210 @@ msgstr "System Pulse view mode"
 
 msgid "Nook Widgets"
 msgstr "Nook Widgets"
+
+msgid "Appearance & Top Bar"
+msgstr "Appearance & Top Bar"
+
+msgid "Monitors & Nook"
+msgstr "Monitors & Nook"
+
+msgid "Shortcuts & Language"
+msgstr "Shortcuts & Language"
+
+msgid "Surface & Top Bar"
+msgstr "Surface & Top Bar"
+
+msgid "Neutral frosted glass styling and top bar integration"
+msgstr "Neutral frosted glass styling and top bar integration"
+
+msgid "Hover Trigger"
+msgstr "Hover Trigger"
+
+msgid "Configure center hover sensitivity on the top bar"
+msgstr "Configure center hover sensitivity on the top bar"
+
+msgid "Hover center half-width (px)"
+msgstr "Hover center half-width (px)"
+
+msgid "Logical pixels around the horizontal center (60–320 px)"
+msgstr "Logical pixels around the horizontal center (60–320 px)"
+
+msgid "Hover dwell delay (ms)"
+msgstr "Hover dwell delay (ms)"
+
+msgid "Delay before expanding the Island peek state (0–1000 ms)"
+msgstr "Delay before expanding the Island peek state (0–1000 ms)"
+
+msgid "Monitors"
+msgstr "Monitors"
+
+msgid "Choose which monitor connectors display nasuIsland. Leave all off to enable on every monitor."
+msgstr "Choose which monitor connectors display nasuIsland. Leave all off to enable on every monitor."
+
+msgid "Built-in display (eDP-1)"
+msgstr "Built-in display (eDP-1)"
+
+msgid "External display (DP-2)"
+msgstr "External display (DP-2)"
+
+msgid "Custom monitor connectors"
+msgstr "Custom monitor connectors"
+
+msgid "Comma-separated connector names (for example eDP-1, DP-2)"
+msgstr "Comma-separated connector names (for example eDP-1, DP-2)"
+
+msgid "Nook & Live Activities"
+msgstr "Nook & Live Activities"
+
+msgid "Enable, disable, and reorder widgets shown in the expanded Nook"
+msgstr "Enable, disable, and reorder widgets shown in the expanded Nook"
+
+msgid "Show live pills for media, battery, Bluetooth, timer, and downloads"
+msgstr "Show live pills for media, battery, Bluetooth, timer, and downloads"
+
+msgid "Cards (40-sample chart)"
+msgstr "Cards (40-sample chart)"
+
+msgid "Rings"
+msgstr "Rings"
+
+msgid "List"
+msgstr "List"
+
+msgid "Move up"
+msgstr "Move up"
+
+msgid "Move down"
+msgstr "Move down"
+
+msgid "Keyboard Shortcuts"
+msgstr "Keyboard Shortcuts"
+
+msgid "Toggle Nook shortcut"
+msgstr "Toggle Nook shortcut"
+
+msgid "GTK accelerator format such as <Super>i"
+msgstr "GTK accelerator format such as <Super>i"
+
+msgid "Invalid shortcut format"
+msgstr "Invalid shortcut format"
+
+msgid "Interface Language"
+msgstr "Interface Language"
+
+msgid "Vietnamese"
+msgstr "Vietnamese"
+
+msgid "English"
+msgstr "English"
+
+msgid "Reset"
+msgstr "Reset"
+
+msgid "Reset to Defaults"
+msgstr "Reset to Defaults"
+
+msgid "Restore all 10 nasuIsland settings to their default values"
+msgstr "Restore all 10 nasuIsland settings to their default values"
+
+msgid "Settings restored to defaults"
+msgstr "Settings restored to defaults"
+
+msgid "Media"
+msgstr "Media"
+
+msgid "Lyrics"
+msgstr "Lyrics"
+
+msgid "Volume Mixer"
+msgstr "Volume Mixer"
+
+msgid "System Pulse"
+msgstr "System Pulse"
+
+msgid "File Tray"
+msgstr "File Tray"
+
+msgid "Downloads"
+msgstr "Downloads"
+
+msgid "Timer & Pomodoro"
+msgstr "Timer & Pomodoro"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Nothing playing"
+msgstr "Nothing playing"
+
+msgid "No synced lyrics available"
+msgstr "No synced lyrics available"
+
+msgid "No active audio streams"
+msgstr "No active audio streams"
+
+msgid "Output device"
+msgstr "Output device"
+
+msgid "CPU"
+msgstr "CPU"
+
+msgid "Memory"
+msgstr "Memory"
+
+msgid "GPU"
+msgstr "GPU"
+
+msgid "Network"
+msgstr "Network"
+
+msgid "Power"
+msgstr "Power"
+
+msgid "Download"
+msgstr "Download"
+
+msgid "Upload"
+msgstr "Upload"
+
+msgid "File tray is empty"
+msgstr "File tray is empty"
+
+msgid "Downloading"
+msgstr "Downloading"
+
+msgid "Completed"
+msgstr "Completed"
+
+msgid "Failed"
+msgstr "Failed"
+
+msgid "Paused"
+msgstr "Paused"
+
+msgid "Release to hold files in tray"
+msgstr "Release to hold files in tray"
+
+msgid "Drop files here to hold, drag out, or zip"
+msgstr "Drop files here to hold, drag out, or zip"
+
+msgid "No active downloads"
+msgstr "No active downloads"
+
+msgid "Timer"
+msgstr "Timer"
+
+msgid "Quick Timer"
+msgstr "Quick Timer"
+
+msgid "Focus"
+msgstr "Focus"
+
+msgid "Short Break"
+msgstr "Short Break"
+
+msgid "Long Break"
+msgstr "Long Break"
+
+msgid "No connected Bluetooth devices"
+msgstr "No connected Bluetooth devices"
