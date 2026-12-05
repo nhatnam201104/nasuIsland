@@ -19,12 +19,15 @@ import {
 import { isNasuIpcClient } from '../ipc/index.js';
 import {
   createNookController,
+  type ModeTransitionReason,
   type NookController,
   type NookMode,
   type OpenNookMode,
 } from '../nook/index.js';
 import {
   createHoverZoneController,
+  DEFAULT_HOVER_CLOSE_COOLDOWN_MS,
+  DEFAULT_HOVER_LEAVE_GRACE_MS,
   type HoverZoneController,
   type HoverZoneSnapshot,
 } from './hover-zone.js';
@@ -46,6 +49,8 @@ import {
 export {
   classifyPointerZone,
   createHoverZoneController,
+  DEFAULT_HOVER_CLOSE_COOLDOWN_MS,
+  DEFAULT_HOVER_LEAVE_GRACE_MS,
   type HoverZone,
   type HoverZoneController,
   type HoverZoneControllerOptions,
@@ -67,16 +72,42 @@ export {
   type SeamlessBarSlotLayout,
 } from './monitors.js';
 export {
+  buildInteractiveWidgetCard,
+  getDedicatedTabWidgetIds,
+  type BluetoothDeviceSnapshot,
+  type BluetoothSurfaceSnapshot,
+  type DownloadEntrySnapshot,
+  type FileTrayEntrySnapshot,
+  type FileTraySurfaceSnapshot,
+  type MediaSurfaceSnapshot,
+  type NookWidgetRenderEnv,
+  type NookWidgetSurfaceProvider,
+  type PulseSurfaceSnapshot,
+  type TimerSurfaceSnapshot,
+  type TrackedActorSignal,
+  type VolumeMixerOutputSnapshot,
+  type VolumeMixerStreamSnapshot,
+  type VolumeMixerSurfaceSnapshot,
+} from './nook-widgets-view.js';
+export {
   createGjsShellSurfaceAdapter,
   createHeadlessShellSurfaceAdapter,
   loadGjsShellRuntimeModules,
   type GjsActorLike,
+  type GjsClutterActorAlignLike,
+  type GjsClutterAnimationModeLike,
   type GjsClutterOrientationLike,
+  type GjsGrapheneLike,
   type GjsLayoutManagerLike,
+  type GjsPangoLike,
+  type GjsShellBlurLike,
   type GjsShellRuntimeModules,
   type GjsStBoxLayoutCtor,
   type GjsStButtonCtor,
+  type GjsStIconCtor,
   type GjsStLabelCtor,
+  type GjsStPolicyTypeLike,
+  type GjsStScrollViewCtor,
   type GjsSurfaceAdapterOptions,
   type HeadlessShellSurfaceAdapter,
   type ShellRenderState,
@@ -109,9 +140,14 @@ export interface ShellCoordinator extends Disposable {
   setMonitors(monitors: readonly MonitorGeometry[]): void;
   handlePointerMove(pointerX: number, pointerY: number): HoverZoneSnapshot;
   handlePointerLeave(): HoverZoneSnapshot;
+  scheduleHoverLeaveCollapse(graceMs?: number): void;
+  cancelHoverLeaveCollapse(): void;
   handleKeyPress(keyName: string): boolean;
   handleOutsideClick(): boolean;
+  handleFocusWindowChanged(): boolean;
   handleToggleShortcut(): NookMode;
+  toggleNookFromPill(target?: OpenNookMode): NookMode;
+  closeNook(reason?: ModeTransitionReason): boolean;
   setNookMode(mode: NookMode): NookMode;
   toggleNook(target?: OpenNookMode): void;
   readonly nook: NookController;
@@ -422,10 +458,22 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       return hover.handlePointerLeave();
     },
 
+    scheduleHoverLeaveCollapse(graceMs?: number): void {
+      hover.scheduleLeaveCollapse(graceMs ?? DEFAULT_HOVER_LEAVE_GRACE_MS);
+    },
+
+    cancelHoverLeaveCollapse(): void {
+      hover.cancelLeaveCollapse();
+    },
+
     handleKeyPress(keyName: string): boolean {
       const handled = nook.handleKeyPress(keyName);
       if (handled) {
-        hover.cancelPendingDwell();
+        if (!nook.isOpen()) {
+          hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+        } else {
+          hover.cancelPendingDwell();
+        }
         renderAll();
       }
       return handled;
@@ -434,27 +482,90 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     handleOutsideClick(): boolean {
       const handled = nook.handleOutsideClick();
       if (handled) {
-        hover.cancelPendingDwell();
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
         renderAll();
       }
       return handled;
     },
 
+    handleFocusWindowChanged(): boolean {
+      if (disposed || !nook.isOpen()) {
+        return false;
+      }
+      if (nook.isEditMode()) {
+        nook.setEditMode(false);
+      }
+      const closed = nook.close('focus-change');
+      if (closed) {
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+        renderAll();
+      }
+      return closed;
+    },
+
     handleToggleShortcut(): NookMode {
       const next = nook.handleShortcut();
-      hover.cancelPendingDwell();
+      if (next === 'closed') {
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+      } else {
+        hover.cancelPendingDwell();
+        hover.cancelLeaveCollapse();
+      }
       renderAll();
       return next;
     },
 
+    toggleNookFromPill(target?: OpenNookMode): NookMode {
+      if (disposed) {
+        return nook.getMode();
+      }
+      if (nook.isOpen()) {
+        if (nook.isEditMode()) {
+          nook.setEditMode(false);
+        }
+        nook.close('pill-click');
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+        renderAll();
+        return nook.getMode();
+      }
+      hover.cancelPendingDwell();
+      hover.cancelLeaveCollapse();
+      const next = nook.setMode(target ?? 'nook', 'pill-click');
+      renderAll();
+      return next;
+    },
+
+    closeNook(reason: ModeTransitionReason = 'close-button'): boolean {
+      if (disposed || !nook.isOpen()) {
+        return false;
+      }
+      if (nook.isEditMode()) {
+        nook.setEditMode(false);
+      }
+      const closed = nook.close(reason);
+      if (closed) {
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+        renderAll();
+      }
+      return closed;
+    },
+
     setNookMode(mode: NookMode): NookMode {
       const next = nook.setMode(mode, 'programmatic');
+      if (next === 'closed') {
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+      } else {
+        hover.cancelLeaveCollapse();
+      }
       renderAll();
       return next;
     },
 
     toggleNook(target?: OpenNookMode): void {
       nook.toggle(target);
+      if (!nook.isOpen()) {
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+      }
       renderAll();
     },
 

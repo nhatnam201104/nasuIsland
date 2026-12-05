@@ -257,3 +257,105 @@ msgstr "Long Break"
 
 msgid "No connected Bluetooth devices"
 msgstr "No connected Bluetooth devices"
+
+msgid "Nook"
+msgstr "Nook"
+
+msgid "Online"
+msgstr "Online"
+
+msgid "Offline"
+msgstr "Offline"
+
+msgid "Active"
+msgstr "Active"
+
+msgid "Desktop"
+msgstr "Desktop"
+
+msgid "Settings"
+msgstr "Settings"
+
+msgid "Close"
+msgstr "Close"
+
+msgid "Quick Settings"
+msgstr "Quick Settings"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Muted"
+msgstr "Muted"
+
+msgid "Brightness"
+msgstr "Brightness"
+
+msgid "Mute"
+msgstr "Mute"
+
+msgid "Unmute"
+msgstr "Unmute"
+
+msgid "Play"
+msgstr "Play"
+
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Previous"
+msgstr "Previous"
+
+msgid "Next"
+msgstr "Next"
+
+msgid "Start"
+msgstr "Start"
+
+msgid "Resume"
+msgstr "Resume"
+
+msgid "Pomodoro"
+msgstr "Pomodoro"
+
+msgid "Temperature"
+msgstr "Temperature"
+
+msgid "Connect"
+msgstr "Connect"
+
+msgid "Disconnect"
+msgstr "Disconnect"
+
+msgid "Connected"
+msgstr "Connected"
+
+msgid "Disconnected"
+msgstr "Disconnected"
+
+msgid "No Bluetooth devices"
+msgstr "No Bluetooth devices"
+
+msgid "Open"
+msgstr "Open"
+
+msgid "Open folder"
+msgstr "Open folder"
+
+msgid "Open Downloads"
+msgstr "Open Downloads"
+
+msgid "Remove"
+msgstr "Remove"
+
+msgid "Clear tray"
+msgstr "Clear tray"
+
+msgid "streams"
+msgstr "streams"
+
+msgid "files"
+msgstr "files"
+
+msgid "min"
+msgstr "min"

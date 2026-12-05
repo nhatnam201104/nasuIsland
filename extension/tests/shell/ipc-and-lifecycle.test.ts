@@ -20,6 +20,7 @@ import {
   createIpcClientHandle,
   IpcRemoteError,
   NdjsonLineFramer,
+  resolveRuntimeSocketPath,
   type GjsByteArrayLike,
   type GjsInputStreamLike,
   type GjsSocketClientLike,
@@ -565,4 +566,103 @@ test('Lifecycle resilience: 3 consecutive enable/disable cycles with idempotent 
     assert.equal(osdManager.show, originalShow);
     assert.equal(osdManager.showAll, originalShowAll);
   }
+});
+
+test('IPC socket path & throttled diagnostics: prefers GLib.get_user_runtime_dir(), overrides /tmp fallback, and logs failures without swallowing', async () => {
+  assert.equal(
+    resolveRuntimeSocketPath(undefined, {
+      PRIORITY_DEFAULT: 0,
+      get_user_runtime_dir: () => '/run/user/1000',
+      getenv: () => '/run/user/9999',
+    }),
+    '/run/user/1000/nasu-island.sock',
+  );
+
+  const createdPaths: string[] = [];
+  let closed = false;
+  const fakeModules: GjsTransportModules = {
+    GLib: {
+      PRIORITY_DEFAULT: 0,
+      get_user_runtime_dir: () => '/run/user/1000',
+    },
+    Gio: {
+      Cancellable: class {
+        private cancelled = false;
+        public cancel(): void {
+          this.cancelled = true;
+        }
+        public is_cancelled(): boolean {
+          return this.cancelled;
+        }
+      },
+      UnixSocketAddress: {
+        new(path: string): unknown {
+          createdPaths.push(path);
+          return { path };
+        },
+      },
+      SocketClient: class implements GjsSocketClientLike {
+        public connect_async(_addr: unknown, _c: unknown, cb: (src: GjsSocketClientLike, r: unknown) => void): void {
+          cb(this, 'ok');
+        }
+        public connect_finish(): ReturnType<GjsSocketClientLike['connect_finish']> {
+          return {
+            get_input_stream: () => ({
+              read_bytes_async: () => undefined,
+              read_bytes_finish: (): GjsByteArrayLike => ({ toArray: () => new Uint8Array(0) }),
+            }),
+            get_output_stream: () => ({
+              write_all: (bytes: Uint8Array) => [true, bytes.length] as [boolean, number],
+              flush: () => true,
+            }),
+            close: () => {
+              closed = true;
+              return true;
+            },
+          };
+        }
+      },
+    },
+  };
+
+  // Even if caller passed the pre-GLib /tmp fallback path, GJS transport resolves /run/user/1000/nasu-island.sock.
+  const transport = createGjsUnixSocketTransport(fakeModules);
+  const client = createIpcClientHandle({
+    transport,
+    socketPath: '/tmp/nasu-island.sock',
+  });
+  assert.equal(await client.connect(), true);
+  assert.deepEqual(createdPaths, ['/run/user/1000/nasu-island.sock']);
+  assert.equal(client.getSocketPath(), '/run/user/1000/nasu-island.sock');
+  client.dispose();
+  assert.equal(closed, true);
+
+  // Throttled diagnostic logging: logs first error immediately, throttles identical repeat within 30s, logs again after 30s.
+  let nowMs = 1_000;
+  const logs: string[] = [];
+  const failingTransport = new FakeIpcTransport();
+  failingTransport.shouldFailConnect = true;
+  const timerDriver = new TestTimerDriver();
+  const scope = new LifecycleScope(timerDriver);
+  const failingClient = scope.track(
+    createIpcClientHandle({
+      scope,
+      transport: failingTransport,
+      socketPath: '/run/user/1000/nasu-island.sock',
+      logger: (msg) => logs.push(msg),
+      now: () => nowMs,
+    }),
+  );
+  assert.equal(await failingClient.connect(), false);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0] ?? '', /connect-failed/);
+  nowMs += 5_000;
+  timerDriver.fireNextTimeout();
+  await Promise.resolve();
+  assert.equal(logs.length, 1);
+  nowMs += 31_000;
+  timerDriver.fireNextTimeout();
+  await Promise.resolve();
+  assert.equal(logs.length, 2);
+  scope.dispose();
 });

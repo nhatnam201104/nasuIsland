@@ -9,6 +9,7 @@ import {
   type GSettingsLike,
   type IntegratedNasuIslandApp,
 } from './integration/index.js';
+import { resolveRuntimeSocketPath } from './ipc/index.js';
 
 function createGjsTimerDriver(): TimerDriver {
   return {
@@ -33,6 +34,71 @@ function createGjsTimerDriver(): TimerDriver {
   };
 }
 
+function decodeAsciiBytes(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += String.fromCharCode(bytes[i] ?? 0);
+  }
+  return out;
+}
+
+function createThermalTempReader(): () => number | null {
+  let cachedTempPath: string | null | undefined;
+  const preferredTypes = ['x86_pkg_temp', 'tcpu', 'coretemp', 'k10temp', 'acpitz'];
+
+  const resolveTempPath = (): string | null => {
+    if (typeof GLib.file_get_contents !== 'function') {
+      return null;
+    }
+    let fallbackPath: string | null = null;
+    for (let idx = 0; idx < 12; idx += 1) {
+      const base = `/sys/class/thermal/thermal_zone${idx}`;
+      try {
+        const [ok, rawType] = GLib.file_get_contents(`${base}/type`);
+        if (!ok) {
+          continue;
+        }
+        const zoneType = decodeAsciiBytes(rawType).trim().toLowerCase();
+        const tempPath = `${base}/temp`;
+        if (preferredTypes.some((hint) => zoneType.includes(hint))) {
+          return tempPath;
+        }
+        if (!fallbackPath) {
+          fallbackPath = tempPath;
+        }
+      } catch {
+        // Stop scanning silently on missing thermal zones.
+      }
+    }
+    return fallbackPath;
+  };
+
+  return (): number | null => {
+    if (typeof GLib.file_get_contents !== 'function') {
+      return null;
+    }
+    if (cachedTempPath === undefined) {
+      cachedTempPath = resolveTempPath();
+    }
+    if (!cachedTempPath) {
+      return null;
+    }
+    try {
+      const [ok, rawTemp] = GLib.file_get_contents(cachedTempPath);
+      if (!ok) {
+        return null;
+      }
+      const milliC = Number.parseInt(decodeAsciiBytes(rawTemp).trim(), 10);
+      if (!Number.isFinite(milliC) || milliC <= 0 || milliC > 150_000) {
+        return null;
+      }
+      return milliC / 1000;
+    } catch {
+      return null;
+    }
+  };
+}
+
 export default class NasuIslandExtension extends Extension {
   private scope: LifecycleScope | null = null;
   private app: IntegratedNasuIslandApp | null = null;
@@ -46,14 +112,46 @@ export default class NasuIslandExtension extends Extension {
     let settings: GSettingsLike | null = null;
     try {
       settings = this.getSettings();
-    } catch {
+    } catch (err) {
+      console.warn(
+        '[nasuIsland]',
+        'Failed to load GSettings schema:',
+        err instanceof Error ? err.message : String(err),
+      );
       settings = null;
+    }
+
+    const socketPath = resolveRuntimeSocketPath(undefined, GLib);
+    let downloadsDirPath: string | null = null;
+    try {
+      if (
+        typeof GLib.get_user_special_dir === 'function' &&
+        GLib.UserDirectory?.DIRECTORY_DOWNLOAD !== undefined
+      ) {
+        downloadsDirPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD);
+      }
+    } catch {
+      downloadsDirPath = null;
     }
 
     const app = createIntegratedNasuIslandApp({
       scope,
       settings,
+      socketPath,
+      downloadsDirPath,
+      readCpuTemperatureC: createThermalTempReader(),
       translate: (msgid) => this.gettext(msgid),
+      openPreferences: () => {
+        try {
+          this.openPreferences();
+        } catch (err) {
+          console.warn(
+            '[nasuIsland]',
+            'Failed to open preferences window:',
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      },
       autoConnectIpc: true,
     });
     app.start();
@@ -73,8 +171,12 @@ export default class NasuIslandExtension extends Extension {
         }
         app.attachRuntimeBridge(bridge);
       })
-      .catch(() => {
-        // Stay gracefully in headless fallback if GNOME Shell runtime modules are unavailable.
+      .catch((err) => {
+        console.warn(
+          '[nasuIsland]',
+          'Runtime bridge attachment failed:',
+          err instanceof Error ? err.message : String(err),
+        );
       });
   }
 
