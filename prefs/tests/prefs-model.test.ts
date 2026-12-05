@@ -19,6 +19,7 @@ import {
   isValidShortcutAccelerator,
   moveNookWidget,
   normalizeEnabledMonitors,
+  normalizeHudStyle,
   normalizeLanguage,
   normalizeNookWidgets,
   normalizePulseViewMode,
@@ -92,6 +93,7 @@ class InMemorySettingsStore implements SettingsStoreAdapter {
       [GSETTINGS_KEYS.nookWidgets]: [...DEFAULT_PREFS.nookWidgets],
       [GSETTINGS_KEYS.liveActivitiesEnabled]: DEFAULT_PREFS.liveActivitiesEnabled,
       [GSETTINGS_KEYS.pulseViewMode]: DEFAULT_PREFS.pulseViewMode,
+      [GSETTINGS_KEYS.hudStyle]: DEFAULT_PREFS.hudStyle,
       [GSETTINGS_KEYS.toggleNookShortcut]: [...DEFAULT_PREFS.toggleNookShortcut],
     };
     this.values.set(key, defaults[key]);
@@ -174,7 +176,7 @@ function parsePoCatalog(poPath: string): Map<string, string> {
   return map;
 }
 
-test('prefs model: covers all 10 GSettings schema keys with matching defaults and bounds', () => {
+test('prefs model: covers all 11 GSettings schema keys with matching defaults and bounds', () => {
   const schemaPath = path.resolve(
     process.cwd(),
     'schemas',
@@ -186,7 +188,7 @@ test('prefs model: covers all 10 GSettings schema keys with matching defaults an
     .filter((k): k is string => k !== undefined);
 
   assert.equal(PREFS_SCHEMA_ID, 'org.gnome.shell.extensions.nasu-island');
-  assert.equal(schemaKeys.length, 10);
+  assert.equal(schemaKeys.length, 11);
   assert.deepEqual([...ALL_GSETTINGS_KEYS].sort(), [...schemaKeys].sort());
 
   const pageKeys = SETTINGS_HUB_PAGES.flatMap((page) => page.keys);
@@ -199,6 +201,7 @@ test('prefs model: covers all 10 GSettings schema keys with matching defaults an
   assert.equal(DEFAULT_PREFS.hoverDelayMs, 120);
   assert.equal(DEFAULT_PREFS.liveActivitiesEnabled, true);
   assert.equal(DEFAULT_PREFS.pulseViewMode, 'cards');
+  assert.equal(DEFAULT_PREFS.hudStyle, 'classic');
   assert.deepEqual(DEFAULT_PREFS.toggleNookShortcut, ['<Super>i']);
 
   assert.equal(clampHoverCenterHalfWidth(20), 60);
@@ -214,6 +217,8 @@ test('prefs model: covers all 10 GSettings schema keys with matching defaults an
   assert.equal(normalizeTopBarMode('invalid'), 'seamless-full-width');
   assert.equal(normalizeLanguage('fr'), 'vi');
   assert.equal(normalizePulseViewMode('grid'), 'cards');
+  assert.equal(normalizeHudStyle('inline'), 'inline');
+  assert.equal(normalizeHudStyle('invalid'), 'classic');
 });
 
 test('prefs model: monitor list, widget toggle/reorder, and shortcut validation helpers', () => {
@@ -258,6 +263,7 @@ test('SettingsHubController: hot-reload updates, shortcut guard, resetAllToDefau
   controller.reorderWidget('timer', 'up');
   controller.setLiveActivitiesEnabled(false);
   controller.setPulseViewMode('rings');
+  controller.setHudStyle('inline');
   controller.setLanguage('en');
 
   assert.equal(controller.setToggleNookShortcut('bad shortcut!').ok, false);
@@ -272,6 +278,7 @@ test('SettingsHubController: hot-reload updates, shortcut guard, resetAllToDefau
   assert.equal(modified.nookWidgets.includes('timer'), true);
   assert.equal(modified.liveActivitiesEnabled, false);
   assert.equal(modified.pulseViewMode, 'rings');
+  assert.equal(modified.hudStyle, 'inline');
   assert.equal(modified.language, 'en');
   assert.deepEqual(modified.toggleNookShortcut, ['<Super><Shift>n']);
   assert.ok(snapshots.length > 0);
@@ -351,4 +358,51 @@ test('escapePangoMarkup: escapes &, <, > safely for GTK4/Adwaita markup labels i
     escapePangoMarkup(translatePrefsLabel('en', 'GTK accelerator format such as <Super>i')),
     'GTK accelerator format such as &lt;Super&gt;i',
   );
+});
+
+test('Settings Hub v3 (#12): defines exactly 6 sidebar sections covering all 11 GSettings keys with vi/en translations', () => {
+  assert.equal(SETTINGS_HUB_PAGES.length, 6);
+  assert.deepEqual(
+    SETTINGS_HUB_PAGES.map((page) => page.id),
+    ['appearance', 'behavior', 'nook-grid', 'live-activities', 'mixer-hud', 'system-language'],
+  );
+
+  // Verify Vietnamese and English titles for all 6 sections and safe Pango escaping
+  assert.deepEqual(
+    SETTINGS_HUB_PAGES.map((page) => translatePrefsLabel('vi', page.titleKey)),
+    [
+      'Giao diện',
+      'Hành vi',
+      'Lưới Nook',
+      'Hoạt động trực tiếp',
+      'Bộ trộn & HUD',
+      'Hệ thống & Ngôn ngữ',
+    ],
+  );
+  assert.deepEqual(
+    SETTINGS_HUB_PAGES.map((page) => translatePrefsLabel('en', page.titleKey)),
+    [
+      'Appearance',
+      'Behavior',
+      'Nook Grid',
+      'Live Activities',
+      'Mixer & HUD',
+      'System & Language',
+    ],
+  );
+  assert.equal(escapePangoMarkup(translatePrefsLabel('vi', 'Mixer & HUD')), 'Bộ trộn &amp; HUD');
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'System & Language')),
+    'Hệ thống &amp; Ngôn ngữ',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'Bluetooth & Battery')),
+    'Bluetooth &amp; Pin',
+  );
+
+  // Ensure every GSettings key belongs to exactly one of the 6 sections (zero duplicates, zero missing)
+  const flatKeys = SETTINGS_HUB_PAGES.flatMap((page) => page.keys);
+  assert.equal(flatKeys.length, ALL_GSETTINGS_KEYS.length);
+  assert.equal(new Set(flatKeys).size, ALL_GSETTINGS_KEYS.length);
+  assert.deepEqual([...flatKeys].sort(), [...ALL_GSETTINGS_KEYS].sort());
 });

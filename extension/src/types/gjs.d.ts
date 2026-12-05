@@ -18,6 +18,28 @@ declare module 'gi://GLib' {
   export default GLib;
 }
 
+declare module 'gi://Gio' {
+  export interface GioFileInfoLike {
+    get_attribute_uint64?(attribute: string): number;
+    get_size?(): number;
+  }
+
+  export interface GioFileLike {
+    query_exists?(cancellable: unknown): boolean;
+    query_info?(attributes: string, flags: number, cancellable: unknown): GioFileInfoLike | null;
+    query_filesystem_info?(attributes: string, cancellable: unknown): GioFileInfoLike | null;
+  }
+
+  const Gio: {
+    File: {
+      new_for_path(path: string): GioFileLike;
+      new_for_uri(uri: string): GioFileLike;
+    };
+    FileIcon: new (params: { readonly file: GioFileLike }) => unknown;
+  };
+  export default Gio;
+}
+
 declare module 'resource:///org/gnome/shell/extensions/extension.js' {
   export interface ExtensionMetadata {
     readonly uuid: string;

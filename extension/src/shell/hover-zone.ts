@@ -20,6 +20,7 @@ export interface HoverZoneSnapshot {
   readonly activeMonitor: string | null;
   readonly seamlessBarRevealed: boolean;
   readonly centerDwellPending: boolean;
+  readonly peeking?: boolean;
   readonly nookExpandedByHover: boolean;
 }
 
@@ -103,6 +104,7 @@ export function createHoverZoneController(
     activeMonitor,
     seamlessBarRevealed,
     centerDwellPending: dwellTimerHandle !== null,
+    peeking: dwellTimerHandle !== null && !nookIsOpen && !hoverSuppressed,
     nookExpandedByHover,
   });
 

@@ -359,3 +359,129 @@ msgstr "tệp"
 
 msgid "min"
 msgstr "p"
+
+msgid "HUD style"
+msgstr "Kiểu hiển thị HUD"
+
+msgid "Classic (Floating)"
+msgstr "Cổ điển (Nổi dưới thanh)"
+
+msgid "Inline (Top Bar)"
+msgstr "Nội tuyến (Trong thanh trên)"
+
+msgid "Edit layout"
+msgstr "Sửa lưới"
+
+msgid "Done editing"
+msgstr "Xong"
+
+msgid "+ Add"
+msgstr "+ Thêm"
+
+msgid "Move left"
+msgstr "Sang trái"
+
+msgid "Move right"
+msgstr "Sang phải"
+
+msgid "Visual Preview"
+msgstr "Xem trước trực quan"
+
+msgid "Click a card to switch surface material immediately"
+msgstr "Bấm vào thẻ để đổi ngay chất liệu bề mặt"
+
+msgid "Restore all 11 nasuIsland settings to their default values"
+msgstr "Đặt lại toàn bộ 11 thiết lập nasuIsland về giá trị mặc định"
+
+msgid "Mixer"
+msgstr "Bộ trộn"
+
+msgid "Appearance"
+msgstr "Giao diện"
+
+msgid "Behavior"
+msgstr "Hành vi"
+
+msgid "Nook Grid"
+msgstr "Lưới Nook"
+
+msgid "Mixer & HUD"
+msgstr "Bộ trộn & HUD"
+
+msgid "System & Language"
+msgstr "Hệ thống & Ngôn ngữ"
+
+msgid "Choose between translucent Liquid Glass and solid Classic surface styling"
+msgstr "Chọn giữa chất liệu Kính lỏng xuyên thấu hoặc Cổ điển đặc"
+
+msgid "Window & Interaction Behavior"
+msgstr "Hành vi cửa sổ & Tương tác"
+
+msgid "Automatic fullscreen protection and responsive Nook gestures"
+msgstr "Tự động bảo vệ chế độ toàn màn hình và cử chỉ mở/đóng Nook"
+
+msgid "Fullscreen auto-hide"
+msgstr "Tự ẩn khi toàn màn hình"
+
+msgid "Automatically hides the top bar and Island when a fullscreen window is focused"
+msgstr "Tự động ẩn thanh trên cùng và Island khi cửa sổ toàn màn hình được chọn"
+
+msgid "Open & dismiss gestures"
+msgstr "Cử chỉ mở và đóng"
+
+msgid "Hover peek, center pill scroll, outside click, and Escape key dismissal"
+msgstr "Rê chuột xem nhanh, cuộn trên lõi giữa, bấm ra ngoài và phím Escape"
+
+msgid "Enabled"
+msgstr "Đang bật"
+
+msgid "Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below"
+msgstr "Kéo-thả sắp xếp trực tiếp trong Chế độ sửa trên Nook hoặc chỉnh danh sách bên dưới"
+
+msgid "Activity Channels"
+msgstr "Các kênh Hoạt động trực tiếp"
+
+msgid "Live indicators automatically displayed on the notch wings and compact bubble"
+msgstr "Chỉ báo trực tiếp tự động hiện trên hai cánh tai thỏ và bong bóng gọn"
+
+msgid "Quick Peek (Media)"
+msgstr "Xem nhanh (Phương tiện)"
+
+msgid "Album cover art and monochrome equalizer on track change"
+msgstr "Ảnh bìa album và phổ âm thanh đơn sắc khi đổi bài"
+
+msgid "Bluetooth & Battery"
+msgstr "Bluetooth & Pin"
+
+msgid "Headset battery rings (L/R/Case) and sticky low-battery alert"
+msgstr "Vòng pin tai nghe (L/R/Case) và cảnh báo pin yếu bám cố định"
+
+msgid "Live progress ring synced from File Tray and ~/Downloads"
+msgstr "Vòng tròn tiến độ trực tiếp đồng bộ từ Khay tệp và ~/Downloads"
+
+msgid "Amber countdown pill and Timer Done alert"
+msgstr "Thẻ đếm ngược màu hổ phách và thông báo Hết giờ"
+
+msgid "System HUD"
+msgstr "HUD Hệ thống"
+
+msgid "16-capsule volume meter (0–200% amber boost) and brightness comet bar"
+msgstr "Thanh âm lượng 16 nấc (tăng cường 0–200% màu hổ phách) và thanh độ sáng sao chổi"
+
+msgid "System Pulse Telemetry"
+msgstr "Thông số Nhịp hệ thống"
+
+msgid "Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed"
+msgstr "Chọn cách hiển thị CPU, RAM, GPU, đĩa, pin và mạng"
+
+msgid "Background Daemon"
+msgstr "Dịch vụ nền"
+
+msgid "IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)"
+msgstr "Socket IPC và các nguồn dữ liệu Linux gốc (MPRIS, PipeWire, BlueZ, inotify)"
+
+msgid "nasu-daemon IPC"
+msgstr "nasu-daemon IPC"
+
+msgid "Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock"
+msgstr "Unix domain socket tại $XDG_RUNTIME_DIR/nasu-island.sock"

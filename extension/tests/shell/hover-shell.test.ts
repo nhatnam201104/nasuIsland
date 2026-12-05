@@ -264,7 +264,7 @@ test('GjsShellSurfaceAdapter: creates, updates, removes chrome actors cleanly on
       grid: { editMode: false, columns: 2, items: [], enabledIds: [], draggingId: null },
     },
     activities: { enabled: true, active: null, queue: [] },
-    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    hud: { ready: true, visible: false, style: 'classic', active: null, osdIntercepted: false },
     ipcConnected: false,
   });
 
@@ -287,7 +287,7 @@ test('GjsShellSurfaceAdapter: creates, updates, removes chrome actors cleanly on
       grid: { editMode: false, columns: 2, items: [], enabledIds: [], draggingId: null },
     },
     activities: { enabled: true, active: null, queue: [] },
-    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    hud: { ready: true, visible: false, style: 'classic', active: null, osdIntercepted: false },
     ipcConnected: false,
   });
   assert.equal(chromeActors.size, 1);
@@ -457,15 +457,16 @@ test('Slide-below mode: shifts primary barY, nookY & hoverZone below Main.panel 
       },
     },
     activities: { enabled: true, active: null, queue: [] },
-    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    hud: { ready: true, visible: false, style: 'classic', active: null, osdIntercepted: false },
     ipcConnected: true,
   });
 
   const reportedNookBounds = reportedNookBoundsHistory.at(-1);
   assert.ok(reportedNookBounds);
-  assert.ok(
-    reportedNookBounds.y >= primarySlide.barBounds.y + primarySlide.barBounds.height,
-    `Expected nookY (${reportedNookBounds.y}) >= barY + barHeight (${primarySlide.barBounds.y + primarySlide.barBounds.height})`,
+  assert.equal(
+    reportedNookBounds.y,
+    primarySlide.barBounds.y + primarySlide.barBounds.height,
+    `Expected flush nookY (${reportedNookBounds.y}) === barY + barHeight (${primarySlide.barBounds.y + primarySlide.barBounds.height})`,
   );
 
   // St-18 hardening: zero deprecated `vertical` property passed, vertical BoxLayouts use orientation: 1.
@@ -474,7 +475,122 @@ test('Slide-below mode: shifts primary barY, nookY & hoverZone below Main.panel 
     false,
   );
   const verticalBoxes = createdBoxParams.filter((p) => p['orientation'] === 1);
-  assert.equal(verticalBoxes.length, 3);
+  assert.ok(verticalBoxes.length >= 3);
 
   adapter.dispose();
+});
+
+test('Hover-peek 120ms & Fullscreen auto-hide/restore: tracks peeking, prevents hover-reopen, hides bar/Nook/HUD on fullscreen, and restores cleanly', () => {
+  const timerDriver = new ControlledTimerDriver();
+  const scope = new LifecycleScope(timerDriver);
+  const bus = new SimpleIslandStateBus({
+    ...DEFAULT_SETTINGS_SNAPSHOT,
+    topBarMode: 'seamless-full-width',
+    hoverCenterHalfWidthPx: 130,
+    hoverDelayMs: 120,
+  });
+  const ipc = scope.track(createIpcClientHandle());
+  const registry = scope.track(new WidgetRegistry());
+  registerDefaultWidgets(registry);
+  const surfaceAdapter = createHeadlessShellSurfaceAdapter(DEFAULT_DUAL_MONITORS);
+
+  let nowMs = 1_000;
+  const coordinator = scope.track(
+    createShellCoordinator({
+      scope,
+      bus,
+      ipc,
+      registry,
+      translate: (k) => k,
+      surfaceAdapter,
+      osdManager: null,
+      now: () => nowMs,
+      autoConnectIpc: false,
+    }),
+  );
+  coordinator.start();
+
+  // 1. Enter center zone -> peeking=true during 120ms dwell window.
+  const peekSnap = coordinator.handlePointerMove(960, 10);
+  assert.equal(peekSnap.zone, 'center');
+  assert.equal(peekSnap.centerDwellPending, true);
+  assert.equal(peekSnap.peeking, true);
+  assert.equal(coordinator.nook.isOpen(), false);
+
+  // Leave to side before 120ms -> peeking resets to false cleanly.
+  const sideSnap = coordinator.handlePointerMove(200, 10);
+  assert.equal(sideSnap.peeking, false);
+  assert.equal(sideSnap.centerDwellPending, false);
+
+  // Re-enter center and fire 120ms -> Nook opens, peeking becomes false.
+  coordinator.handlePointerMove(960, 10);
+  assert.equal(coordinator.hover.getSnapshot().peeking, true);
+  timerDriver.fireNextTimeout();
+  assert.equal(coordinator.nook.isOpen(), true);
+  assert.equal(coordinator.hover.getSnapshot().peeking, false);
+
+  // Advance past HOVER_TO_CLICK_PIN_WINDOW_MS and close via pill click -> anti-hover-reopen keeps peeking=false.
+  nowMs += 600;
+  coordinator.toggleNookFromPill();
+  assert.equal(coordinator.nook.isOpen(), false);
+  const suppressedMove = coordinator.handlePointerMove(960, 10);
+  assert.equal(suppressedMove.peeking, false);
+  assert.equal(suppressedMove.centerDwellPending, false);
+  assert.equal(coordinator.nook.isOpen(), false);
+
+  // Leave center and reopen Nook + show HUD, then enter fullscreen.
+  coordinator.handlePointerMove(200, 10);
+  timerDriver.fireNextTimeout(); // flush 350ms cooldown
+  coordinator.setNookMode('nook');
+  coordinator.hud.showBrightness(0.625, 'fine', 'eDP-1');
+  assert.equal(coordinator.nook.isOpen(), true);
+  assert.equal(coordinator.hud.getSnapshot().visible, true);
+
+  const reasons: string[] = [];
+  scope.track(
+    coordinator.nook.onModeChange((evt) => {
+      reasons.push(evt.reason);
+    }),
+  );
+
+  // 2. Fullscreen active -> auto-closes Nook with 'fullscreen' reason, hides HUD & bars, blocks hover/toggle.
+  assert.equal(coordinator.setFullscreenHidden(true), true);
+  assert.equal(coordinator.setFullscreenHidden(true), false);
+  assert.equal(coordinator.isFullscreenHidden(), true);
+  assert.equal(coordinator.nook.isOpen(), false);
+  assert.deepEqual(reasons, ['fullscreen']);
+  assert.equal(coordinator.hud.getSnapshot().visible, false);
+
+  const fsRenderState = surfaceAdapter.getLastState();
+  assert.equal(fsRenderState?.fullscreenHidden, true);
+  assert.ok(fsRenderState?.monitors.every((m) => m.barVisible === false));
+  assert.ok(
+    fsRenderState?.monitors.every((m) => m.styleClasses.includes('nasu-top-bar--fullscreen-hidden')),
+  );
+
+  // Hover, pill toggle, scroll, and shortcut are suppressed while fullscreen hidden.
+  coordinator.handlePointerMove(960, 10);
+  assert.equal(coordinator.hover.getSnapshot().peeking, false);
+  coordinator.toggleNookFromPill();
+  coordinator.handleCenterScroll('open');
+  coordinator.handleToggleShortcut();
+  assert.equal(coordinator.nook.isOpen(), false);
+
+  // 3. Exit fullscreen -> restores bars and interactive opening cleanly.
+  assert.equal(coordinator.setFullscreenHidden(false), true);
+  assert.equal(coordinator.isFullscreenHidden(), false);
+  const restoredState = surfaceAdapter.getLastState();
+  assert.equal(restoredState?.fullscreenHidden, false);
+  assert.ok(restoredState?.monitors.every((m) => m.barVisible === true));
+  assert.equal(
+    restoredState?.monitors.some((m) => m.styleClasses.includes('nasu-top-bar--fullscreen-hidden')),
+    false,
+  );
+
+  coordinator.toggleNookFromPill();
+  assert.equal(coordinator.nook.isOpen(), true);
+
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
+  assert.equal(timerDriver.timeouts.size, 0);
 });

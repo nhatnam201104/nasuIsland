@@ -19,6 +19,7 @@ import {
 export {
   createNookGrid,
   DEFAULT_NOOK_GRID_COLUMNS,
+  type NookDragSource,
   type NookGrid,
   type NookGridItem,
   type NookGridSnapshot,
@@ -58,7 +59,10 @@ export interface NookController extends Disposable {
   setEditMode(enabled: boolean): boolean;
   toggleEditMode(): boolean;
   beginDrag(widgetId: string): boolean;
+  setProposedDragIndex(targetIndex: number | null): boolean;
   moveDragTo(targetIndex: number): boolean;
+  commitDropAt(targetIndex: number): readonly string[];
+  cancelDrag(): void;
   endDrag(): readonly string[];
   reorderWidget(widgetId: string, toIndex: number): readonly string[];
   setWidgetVisible(widgetId: string, visible: boolean): readonly string[];
@@ -213,8 +217,21 @@ export function createNookController(
       return grid.beginDrag(widgetId);
     },
 
+    setProposedDragIndex(targetIndex: number | null): boolean {
+      return grid.setProposedDragIndex(targetIndex);
+    },
+
     moveDragTo(targetIndex: number): boolean {
       return grid.moveDragTo(targetIndex);
+    },
+
+    commitDropAt(targetIndex: number): readonly string[] {
+      const enabledIds = grid.commitDropAt(targetIndex);
+      return commitWidgetOrder(enabledIds);
+    },
+
+    cancelDrag(): void {
+      grid.cancelDrag();
     },
 
     endDrag(): readonly string[] {

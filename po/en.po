@@ -359,3 +359,129 @@ msgstr "files"
 
 msgid "min"
 msgstr "min"
+
+msgid "HUD style"
+msgstr "HUD style"
+
+msgid "Classic (Floating)"
+msgstr "Classic (Floating)"
+
+msgid "Inline (Top Bar)"
+msgstr "Inline (Top Bar)"
+
+msgid "Edit layout"
+msgstr "Edit layout"
+
+msgid "Done editing"
+msgstr "Done editing"
+
+msgid "+ Add"
+msgstr "+ Add"
+
+msgid "Move left"
+msgstr "Move left"
+
+msgid "Move right"
+msgstr "Move right"
+
+msgid "Visual Preview"
+msgstr "Visual Preview"
+
+msgid "Click a card to switch surface material immediately"
+msgstr "Click a card to switch surface material immediately"
+
+msgid "Restore all 11 nasuIsland settings to their default values"
+msgstr "Restore all 11 nasuIsland settings to their default values"
+
+msgid "Mixer"
+msgstr "Mixer"
+
+msgid "Appearance"
+msgstr "Appearance"
+
+msgid "Behavior"
+msgstr "Behavior"
+
+msgid "Nook Grid"
+msgstr "Nook Grid"
+
+msgid "Mixer & HUD"
+msgstr "Mixer & HUD"
+
+msgid "System & Language"
+msgstr "System & Language"
+
+msgid "Choose between translucent Liquid Glass and solid Classic surface styling"
+msgstr "Choose between translucent Liquid Glass and solid Classic surface styling"
+
+msgid "Window & Interaction Behavior"
+msgstr "Window & Interaction Behavior"
+
+msgid "Automatic fullscreen protection and responsive Nook gestures"
+msgstr "Automatic fullscreen protection and responsive Nook gestures"
+
+msgid "Fullscreen auto-hide"
+msgstr "Fullscreen auto-hide"
+
+msgid "Automatically hides the top bar and Island when a fullscreen window is focused"
+msgstr "Automatically hides the top bar and Island when a fullscreen window is focused"
+
+msgid "Open & dismiss gestures"
+msgstr "Open & dismiss gestures"
+
+msgid "Hover peek, center pill scroll, outside click, and Escape key dismissal"
+msgstr "Hover peek, center pill scroll, outside click, and Escape key dismissal"
+
+msgid "Enabled"
+msgstr "Enabled"
+
+msgid "Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below"
+msgstr "Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below"
+
+msgid "Activity Channels"
+msgstr "Activity Channels"
+
+msgid "Live indicators automatically displayed on the notch wings and compact bubble"
+msgstr "Live indicators automatically displayed on the notch wings and compact bubble"
+
+msgid "Quick Peek (Media)"
+msgstr "Quick Peek (Media)"
+
+msgid "Album cover art and monochrome equalizer on track change"
+msgstr "Album cover art and monochrome equalizer on track change"
+
+msgid "Bluetooth & Battery"
+msgstr "Bluetooth & Battery"
+
+msgid "Headset battery rings (L/R/Case) and sticky low-battery alert"
+msgstr "Headset battery rings (L/R/Case) and sticky low-battery alert"
+
+msgid "Live progress ring synced from File Tray and ~/Downloads"
+msgstr "Live progress ring synced from File Tray and ~/Downloads"
+
+msgid "Amber countdown pill and Timer Done alert"
+msgstr "Amber countdown pill and Timer Done alert"
+
+msgid "System HUD"
+msgstr "System HUD"
+
+msgid "16-capsule volume meter (0–200% amber boost) and brightness comet bar"
+msgstr "16-capsule volume meter (0–200% amber boost) and brightness comet bar"
+
+msgid "System Pulse Telemetry"
+msgstr "System Pulse Telemetry"
+
+msgid "Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed"
+msgstr "Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed"
+
+msgid "Background Daemon"
+msgstr "Background Daemon"
+
+msgid "IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)"
+msgstr "IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)"
+
+msgid "nasu-daemon IPC"
+msgstr "nasu-daemon IPC"
+
+msgid "Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock"
+msgstr "Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock"

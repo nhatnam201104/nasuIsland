@@ -46,7 +46,7 @@ export interface PulseRingViewModel {
 }
 
 export interface PulseListRowViewModel {
-  readonly id: 'cpu' | 'ram' | 'gpu' | 'net-rx' | 'net-tx' | 'power';
+  readonly id: 'cpu' | 'ram' | 'gpu' | 'disk' | 'battery' | 'net-rx' | 'net-tx' | 'power';
   readonly label: string;
   readonly valueLabel: string;
   readonly styleClass: string;
@@ -244,6 +244,7 @@ class SystemPulseController {
       history.map((s) => clampUnit((s.netRxBps + s.netTxBps) / (maxNet * 2))),
     );
 
+    const gpuSeries = padSeriesToLimit(history.map((s) => clampUnit((s.gpuPercent ?? 0) / 100)));
     const cards: PulseCardViewModel[] = [
       {
         id: 'cpu',
@@ -264,6 +265,14 @@ class SystemPulseController {
         styleClass: WIDGET_STYLE_CLASSES.pulseChart,
       },
       {
+        id: 'gpu',
+        label: t('GPU'),
+        valueLabel: gpuPercent !== undefined ? `${Math.round(gpuPercent)}%` : '—',
+        series: gpuSeries,
+        barColor: AESTHETIC_V3_TOKENS.monochromeBar,
+        styleClass: WIDGET_STYLE_CLASSES.pulseChart,
+      },
+      {
         id: 'network',
         label: t('Network'),
         valueLabel: latest
@@ -274,17 +283,6 @@ class SystemPulseController {
         styleClass: WIDGET_STYLE_CLASSES.pulseChart,
       },
     ];
-
-    if (gpuPercent !== undefined) {
-      cards.push({
-        id: 'gpu',
-        label: t('GPU'),
-        valueLabel: `${Math.round(gpuPercent)}%`,
-        series: padSeriesToLimit(history.map((s) => clampUnit((s.gpuPercent ?? 0) / 100))),
-        barColor: AESTHETIC_V3_TOKENS.monochromeBar,
-        styleClass: WIDGET_STYLE_CLASSES.pulseChart,
-      });
-    }
 
     if (latest?.powerWatts !== undefined) {
       const maxPower = Math.max(10, ...history.map((s) => s.powerWatts ?? 0));
@@ -317,19 +315,16 @@ class SystemPulseController {
         trackColor: AESTHETIC_V3_TOKENS.trackBackground,
         styleClass: WIDGET_STYLE_CLASSES.pulseRing,
       },
-    ];
-
-    if (gpuPercent !== undefined) {
-      rings.push({
+      {
         id: 'gpu',
         label: t('GPU'),
-        fraction: clampUnit(gpuPercent / 100),
-        valueLabel: `${Math.round(gpuPercent)}%`,
+        fraction: gpuPercent !== undefined ? clampUnit(gpuPercent / 100) : 0,
+        valueLabel: gpuPercent !== undefined ? `${Math.round(gpuPercent)}%` : '—',
         strokeColor: AESTHETIC_V3_TOKENS.monochromePrimary,
         trackColor: AESTHETIC_V3_TOKENS.trackBackground,
         styleClass: WIDGET_STYLE_CLASSES.pulseRing,
-      });
-    }
+      },
+    ];
 
     const listRows: PulseListRowViewModel[] = [
       {
@@ -347,6 +342,12 @@ class SystemPulseController {
         styleClass: WIDGET_STYLE_CLASSES.pulseListRow,
       },
       {
+        id: 'gpu',
+        label: t('GPU'),
+        valueLabel: gpuPercent !== undefined ? `${Math.round(gpuPercent)}%` : '—',
+        styleClass: WIDGET_STYLE_CLASSES.pulseListRow,
+      },
+      {
         id: 'net-rx',
         label: t('Download'),
         valueLabel: formatBytesPerSecond(latest?.netRxBps ?? 0),
@@ -359,15 +360,6 @@ class SystemPulseController {
         styleClass: WIDGET_STYLE_CLASSES.pulseListRow,
       },
     ];
-
-    if (gpuPercent !== undefined) {
-      listRows.splice(2, 0, {
-        id: 'gpu',
-        label: t('GPU'),
-        valueLabel: `${Math.round(gpuPercent)}%`,
-        styleClass: WIDGET_STYLE_CLASSES.pulseListRow,
-      });
-    }
 
     if (latest?.powerWatts !== undefined) {
       listRows.push({

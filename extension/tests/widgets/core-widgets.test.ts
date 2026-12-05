@@ -23,6 +23,7 @@ import {
   type WidgetMountContext,
 } from '../../src/contracts.js';
 import { LifecycleScope, type TimerDriver } from '../../src/core/lifecycle.js';
+import { normalizeSparklineSeries } from '../../src/shell/index.js';
 import {
   AESTHETIC_V3_TOKENS,
   PULSE_HISTORY_LIMIT,
@@ -762,6 +763,56 @@ test('Bluetooth widget: validates MAC path, lists paired devices sorted connecte
   assert.equal(await bt.connectDevice('invalid-mac'), false);
 
   bt.dispose();
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
+});
+
+test('PR #8 P2/4 widgets (#10/#11): Pulse always retains GPU card/ring/list with auto-scaled sparkline and Timer Focus/Rest v3 accent colors', () => {
+  const ipc = new FakeIpcClient();
+  const timerDriver = new FakeTimerDriver();
+  const { scope, ctx } = createContext(ipc, timerDriver);
+
+  // 1. System Pulse without GPU telemetry still exposes GPU card/ring/list with clean dash fallback
+  const pulse = createSystemPulseWidgetPlugin().mount(ctx);
+  pulse.open();
+  ipc.emit('pulse.sample', {
+    timestampMs: 1_000,
+    cpuPercent: 12,
+    ramUsedMb: 4_096,
+    ramTotalMb: 16_384,
+    netRxBps: 1024,
+    netTxBps: 512,
+  });
+  const vmNoGpu = pulse.getViewModel();
+  const gpuCardMissing = vmNoGpu.cards.find((c) => c.id === 'gpu');
+  assert.ok(gpuCardMissing);
+  assert.equal(gpuCardMissing.valueLabel, '—');
+  assert.equal(vmNoGpu.rings.length, 3);
+  assert.equal(vmNoGpu.rings[2]?.id, 'gpu');
+  assert.equal(vmNoGpu.rings[2]?.valueLabel, '—');
+  assert.equal(vmNoGpu.listRows.find((r) => r.id === 'gpu')?.valueLabel, '—');
+
+  // Auto-scale sparkline lifts realistic low CPU utilization (4%..14%) into a clearly visible curve
+  const scaledLow = normalizeSparklineSeries([0.04, 0.06, 0.08, 0.14, 0.09, 0.11]);
+  assert.equal(scaledLow.length, 6);
+  assert.ok((scaledLow[3] ?? 0) >= 0.55, `Expected auto-scaled peak >= 0.55, got ${scaledLow[3]}`);
+  assert.ok((scaledLow[3] ?? 0) > (scaledLow[0] ?? 0) + 0.25);
+  const scaledZero = normalizeSparklineSeries([0, 0, 0, 0]);
+  assert.ok(scaledZero.every((v) => v <= 0.1));
+
+  // 2. Timer Pomodoro distinguishes Focus (#f59e0b) vs Rest (#4ade80)
+  const timer = createTimerPomodoroWidgetPlugin({
+    tickIntervalMs: 1_000,
+    initialMode: 'pomodoro',
+    pomodoroConfig: { workMinutes: 1, shortBreakMinutes: 1, longBreakMinutes: 2, cyclesBeforeLongBreak: 2 },
+  }).mount(ctx);
+  assert.equal(timer.getViewModel().progressFillColor, '#f59e0b');
+  timer.skipPhase();
+  assert.equal(timer.getState().phase, 'short-break');
+  assert.equal(timer.getViewModel().progressFillColor, '#4ade80');
+
+  pulse.dispose();
+  timer.dispose();
   scope.dispose();
   assert.equal(scope.activeCount, 0);
 });

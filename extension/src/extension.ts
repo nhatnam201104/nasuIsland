@@ -1,3 +1,4 @@
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -99,6 +100,61 @@ function createThermalTempReader(): () => number | null {
   };
 }
 
+function createDiskUsageReader(): () => { readonly usedGb: number; readonly totalGb: number; readonly percent: number } | null {
+  let lastReadMs = 0;
+  let cached: { readonly usedGb: number; readonly totalGb: number; readonly percent: number } | null = null;
+  const CACHE_TTL_MS = 15_000;
+
+  return () => {
+    const nowMs = Date.now();
+    if (cached !== null && nowMs - lastReadMs < CACHE_TTL_MS) {
+      return cached;
+    }
+    try {
+      const root = Gio.File.new_for_path('/');
+      const info = root.query_filesystem_info?.('filesystem::size,filesystem::free', null);
+      if (!info || typeof info.get_attribute_uint64 !== 'function') {
+        return cached;
+      }
+      const totalBytes = info.get_attribute_uint64('filesystem::size');
+      const freeBytes = info.get_attribute_uint64('filesystem::free');
+      if (!Number.isFinite(totalBytes) || totalBytes <= 0 || !Number.isFinite(freeBytes)) {
+        return cached;
+      }
+      const usedBytes = Math.max(0, totalBytes - freeBytes);
+      const gbDiv = 1024 * 1024 * 1024;
+      cached = {
+        usedGb: usedBytes / gbDiv,
+        totalGb: totalBytes / gbDiv,
+        percent: Math.max(0, Math.min(100, (usedBytes / totalBytes) * 100)),
+      };
+      lastReadMs = nowMs;
+      return cached;
+    } catch {
+      return cached;
+    }
+  };
+}
+
+function createFileSizeReader(): (filePath: string) => number | null {
+  return (filePath: string): number | null => {
+    try {
+      if (!filePath || !filePath.startsWith('/')) {
+        return null;
+      }
+      const file = Gio.File.new_for_path(filePath);
+      const info = file.query_info?.('standard::size', 0, null);
+      const size = info?.get_size?.();
+      if (typeof size === 'number' && Number.isFinite(size) && size >= 0) {
+        return size;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+}
+
 export default class NasuIslandExtension extends Extension {
   private scope: LifecycleScope | null = null;
   private app: IntegratedNasuIslandApp | null = null;
@@ -140,6 +196,8 @@ export default class NasuIslandExtension extends Extension {
       socketPath,
       downloadsDirPath,
       readCpuTemperatureC: createThermalTempReader(),
+      readDiskUsage: createDiskUsageReader(),
+      readFileSize: createFileSizeReader(),
       translate: (msgid) => this.gettext(msgid),
       openPreferences: () => {
         try {

@@ -12,6 +12,9 @@ export type PrefsLanguage = (typeof UI_LANGUAGES)[number];
 export const PULSE_VIEW_MODES = ['cards', 'rings', 'list'] as const;
 export type PrefsPulseViewMode = (typeof PULSE_VIEW_MODES)[number];
 
+export const HUD_STYLES = ['classic', 'inline'] as const;
+export type PrefsHudStyle = (typeof HUD_STYLES)[number];
+
 export const HOVER_CENTER_HALF_WIDTH_MIN = 60 as const;
 export const HOVER_CENTER_HALF_WIDTH_MAX = 320 as const;
 export const HOVER_DELAY_MS_MIN = 0 as const;
@@ -27,6 +30,7 @@ export const GSETTINGS_KEYS = {
   nookWidgets: 'nook-widgets',
   liveActivitiesEnabled: 'live-activities-enabled',
   pulseViewMode: 'pulse-view-mode',
+  hudStyle: 'hud-style',
   toggleNookShortcut: 'toggle-nook-shortcut',
 } as const;
 
@@ -42,6 +46,7 @@ export const ALL_GSETTINGS_KEYS: readonly GSettingsKey[] = [
   GSETTINGS_KEYS.nookWidgets,
   GSETTINGS_KEYS.liveActivitiesEnabled,
   GSETTINGS_KEYS.pulseViewMode,
+  GSETTINGS_KEYS.hudStyle,
   GSETTINGS_KEYS.toggleNookShortcut,
 ] as const;
 
@@ -74,6 +79,7 @@ export interface PrefsDefaults {
   readonly nookWidgets: readonly string[];
   readonly liveActivitiesEnabled: boolean;
   readonly pulseViewMode: PrefsPulseViewMode;
+  readonly hudStyle: PrefsHudStyle;
   readonly toggleNookShortcut: readonly string[];
 }
 
@@ -87,11 +93,20 @@ export const DEFAULT_PREFS: PrefsDefaults = {
   nookWidgets: ['media', 'volume-mixer', 'lyrics', 'pulse', 'downloads', 'bluetooth'],
   liveActivitiesEnabled: true,
   pulseViewMode: 'cards',
+  hudStyle: 'classic',
   toggleNookShortcut: ['<Super>i'],
 };
 
+export type SettingsHubPageId =
+  | 'appearance'
+  | 'behavior'
+  | 'nook-grid'
+  | 'live-activities'
+  | 'mixer-hud'
+  | 'system-language';
+
 export interface SettingsHubPageSpec {
-  readonly id: 'appearance' | 'monitors-nook' | 'shortcuts-language';
+  readonly id: SettingsHubPageId;
   readonly titleKey: string;
   readonly iconName: string;
   readonly keys: readonly GSettingsKey[];
@@ -100,30 +115,45 @@ export interface SettingsHubPageSpec {
 export const SETTINGS_HUB_PAGES: readonly SettingsHubPageSpec[] = [
   {
     id: 'appearance',
-    titleKey: 'Appearance & Top Bar',
+    titleKey: 'Appearance',
     iconName: 'preferences-desktop-appearance-symbolic',
     keys: [
       GSETTINGS_KEYS.material,
       GSETTINGS_KEYS.topBarMode,
+      GSETTINGS_KEYS.enabledMonitors,
+    ],
+  },
+  {
+    id: 'behavior',
+    titleKey: 'Behavior',
+    iconName: 'input-mouse-symbolic',
+    keys: [
       GSETTINGS_KEYS.hoverCenterHalfWidthPx,
       GSETTINGS_KEYS.hoverDelayMs,
     ],
   },
   {
-    id: 'monitors-nook',
-    titleKey: 'Monitors & Nook',
-    iconName: 'video-display-symbolic',
-    keys: [
-      GSETTINGS_KEYS.enabledMonitors,
-      GSETTINGS_KEYS.nookWidgets,
-      GSETTINGS_KEYS.liveActivitiesEnabled,
-      GSETTINGS_KEYS.pulseViewMode,
-    ],
+    id: 'nook-grid',
+    titleKey: 'Nook Grid',
+    iconName: 'view-grid-symbolic',
+    keys: [GSETTINGS_KEYS.nookWidgets],
   },
   {
-    id: 'shortcuts-language',
-    titleKey: 'Shortcuts & Language',
-    iconName: 'preferences-desktop-keyboard-shortcuts-symbolic',
+    id: 'live-activities',
+    titleKey: 'Live Activities',
+    iconName: 'preferences-system-notifications-symbolic',
+    keys: [GSETTINGS_KEYS.liveActivitiesEnabled],
+  },
+  {
+    id: 'mixer-hud',
+    titleKey: 'Mixer & HUD',
+    iconName: 'audio-speakers-symbolic',
+    keys: [GSETTINGS_KEYS.hudStyle, GSETTINGS_KEYS.pulseViewMode],
+  },
+  {
+    id: 'system-language',
+    titleKey: 'System & Language',
+    iconName: 'preferences-system-symbolic',
     keys: [GSETTINGS_KEYS.toggleNookShortcut, GSETTINGS_KEYS.language],
   },
 ] as const;
@@ -254,6 +284,64 @@ export const I18N_CATALOG_VI: Readonly<Record<string, string>> = {
   streams: 'luồng',
   files: 'tệp',
   min: 'p',
+  'HUD style': 'Kiểu hiển thị HUD',
+  'Classic (Floating)': 'Cổ điển (Nổi dưới thanh)',
+  'Inline (Top Bar)': 'Nội tuyến (Trong thanh trên)',
+  'Edit layout': 'Sửa lưới',
+  'Done editing': 'Xong',
+  '+ Add': '+ Thêm',
+  'Move left': 'Sang trái',
+  'Move right': 'Sang phải',
+  'Visual Preview': 'Xem trước trực quan',
+  'Click a card to switch surface material immediately':
+    'Bấm vào thẻ để đổi ngay chất liệu bề mặt',
+  'Restore all 11 nasuIsland settings to their default values':
+    'Đặt lại toàn bộ 11 thiết lập nasuIsland về giá trị mặc định',
+  Mixer: 'Bộ trộn',
+  Appearance: 'Giao diện',
+  Behavior: 'Hành vi',
+  'Nook Grid': 'Lưới Nook',
+  'Mixer & HUD': 'Bộ trộn & HUD',
+  'System & Language': 'Hệ thống & Ngôn ngữ',
+  'Choose between translucent Liquid Glass and solid Classic surface styling':
+    'Chọn giữa chất liệu Kính lỏng xuyên thấu hoặc Cổ điển đặc',
+  'Window & Interaction Behavior': 'Hành vi cửa sổ & Tương tác',
+  'Automatic fullscreen protection and responsive Nook gestures':
+    'Tự động bảo vệ chế độ toàn màn hình và cử chỉ mở/đóng Nook',
+  'Fullscreen auto-hide': 'Tự ẩn khi toàn màn hình',
+  'Automatically hides the top bar and Island when a fullscreen window is focused':
+    'Tự động ẩn thanh trên cùng và Island khi cửa sổ toàn màn hình được chọn',
+  'Open & dismiss gestures': 'Cử chỉ mở và đóng',
+  'Hover peek, center pill scroll, outside click, and Escape key dismissal':
+    'Rê chuột xem nhanh, cuộn trên lõi giữa, bấm ra ngoài và phím Escape',
+  Enabled: 'Đang bật',
+  'Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below':
+    'Kéo-thả sắp xếp trực tiếp trong Chế độ sửa trên Nook hoặc chỉnh danh sách bên dưới',
+  'Activity Channels': 'Các kênh Hoạt động trực tiếp',
+  'Live indicators automatically displayed on the notch wings and compact bubble':
+    'Chỉ báo trực tiếp tự động hiện trên hai cánh tai thỏ và bong bóng gọn',
+  'Quick Peek (Media)': 'Xem nhanh (Phương tiện)',
+  'Album cover art and monochrome equalizer on track change':
+    'Ảnh bìa album và phổ âm thanh đơn sắc khi đổi bài',
+  'Bluetooth & Battery': 'Bluetooth & Pin',
+  'Headset battery rings (L/R/Case) and sticky low-battery alert':
+    'Vòng pin tai nghe (L/R/Case) và cảnh báo pin yếu bám cố định',
+  'Live progress ring synced from File Tray and ~/Downloads':
+    'Vòng tròn tiến độ trực tiếp đồng bộ từ Khay tệp và ~/Downloads',
+  'Amber countdown pill and Timer Done alert':
+    'Thẻ đếm ngược màu hổ phách và thông báo Hết giờ',
+  'System HUD': 'HUD Hệ thống',
+  '16-capsule volume meter (0–200% amber boost) and brightness comet bar':
+    'Thanh âm lượng 16 nấc (tăng cường 0–200% màu hổ phách) và thanh độ sáng sao chổi',
+  'System Pulse Telemetry': 'Thông số Nhịp hệ thống',
+  'Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed':
+    'Chọn cách hiển thị CPU, RAM, GPU, đĩa, pin và mạng',
+  'Background Daemon': 'Dịch vụ nền',
+  'IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)':
+    'Socket IPC và các nguồn dữ liệu Linux gốc (MPRIS, PipeWire, BlueZ, inotify)',
+  'nasu-daemon IPC': 'nasu-daemon IPC',
+  'Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock':
+    'Unix domain socket tại $XDG_RUNTIME_DIR/nasu-island.sock',
 };
 
 export const I18N_CATALOG_EN: Readonly<Record<string, string>> = Object.fromEntries(
@@ -299,6 +387,12 @@ export function normalizePulseViewMode(value: string): PrefsPulseViewMode {
   return (PULSE_VIEW_MODES as readonly string[]).includes(value)
     ? (value as PrefsPulseViewMode)
     : DEFAULT_PREFS.pulseViewMode;
+}
+
+export function normalizeHudStyle(value: string): PrefsHudStyle {
+  return (HUD_STYLES as readonly string[]).includes(value)
+    ? (value as PrefsHudStyle)
+    : DEFAULT_PREFS.hudStyle;
 }
 
 export function clampHoverCenterHalfWidth(px: number): number {
@@ -456,6 +550,7 @@ export class SettingsHubController {
       nookWidgets: normalizeNookWidgets(this.store.get_strv(GSETTINGS_KEYS.nookWidgets)),
       liveActivitiesEnabled: Boolean(this.store.get_boolean(GSETTINGS_KEYS.liveActivitiesEnabled)),
       pulseViewMode: normalizePulseViewMode(this.store.get_string(GSETTINGS_KEYS.pulseViewMode)),
+      hudStyle: normalizeHudStyle(this.store.get_string(GSETTINGS_KEYS.hudStyle)),
       toggleNookShortcut: normalizeShortcutList(
         this.store.get_strv(GSETTINGS_KEYS.toggleNookShortcut),
       ),
@@ -532,6 +627,12 @@ export class SettingsHubController {
     return normalized;
   }
 
+  public setHudStyle(style: PrefsHudStyle): PrefsHudStyle {
+    const normalized = normalizeHudStyle(style);
+    this.store.set_string(GSETTINGS_KEYS.hudStyle, normalized);
+    return normalized;
+  }
+
   public setToggleNookShortcut(accelerator: string): {
     readonly ok: boolean;
     readonly shortcuts: readonly string[];
@@ -576,6 +677,7 @@ export class SettingsHubController {
         DEFAULT_PREFS.liveActivitiesEnabled,
       );
       this.store.set_string(GSETTINGS_KEYS.pulseViewMode, DEFAULT_PREFS.pulseViewMode);
+      this.store.set_string(GSETTINGS_KEYS.hudStyle, DEFAULT_PREFS.hudStyle);
       this.store.set_strv(GSETTINGS_KEYS.toggleNookShortcut, DEFAULT_PREFS.toggleNookShortcut);
     }
     const snapshot = this.readSnapshot();

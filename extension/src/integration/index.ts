@@ -10,6 +10,8 @@ export {
   type GnomeBackendLike,
   type GnomeClutterEventLike,
   type GnomeClutterLike,
+  type GnomeDisplayLike,
+  type GnomeFocusWindowLike,
   type GnomeGlobalLike,
   type GnomeLogicalMonitorLike,
   type GnomeMetaLike,
