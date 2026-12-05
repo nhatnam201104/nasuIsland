@@ -9,16 +9,21 @@ import {
 } from '../contracts.js';
 import { LifecycleScope, type Disposable, type TimerDriver } from '../core/lifecycle.js';
 import type { OsdWindowManagerLike } from '../hud/index.js';
+import { translateExtensionLabel } from '../i18n.js';
 import { createIpcClientHandle, type IpcTransport } from '../ipc/index.js';
 import type { NookMode } from '../nook/index.js';
 import {
   createShellCoordinator,
   type MonitorGeometry,
+  type NookWidgetSurfaceProvider,
   type ShellCoordinator,
   type ShellSurfaceAdapter,
+  type StatusBarRuntimeInfo,
 } from '../shell/index.js';
 import {
   BLUETOOTH_WIDGET_ID,
+  computeRamPercent,
+  createTimerPomodoroWidgetPlugin,
   FILE_TRAY_WIDGET_ID,
   LYRICS_WIDGET_ID,
   MEDIA_WIDGET_ID,
@@ -59,6 +64,9 @@ export interface IntegratedNasuIslandAppOptions {
   readonly osdManager?: OsdWindowManagerLike | null;
   readonly runtimeBridge?: GnomeRuntimeBridge | null;
   readonly translate?: TranslatorFn;
+  readonly openPreferences?: () => void;
+  readonly downloadsDirPath?: string | null;
+  readonly readCpuTemperatureC?: () => number | null;
   readonly now?: () => number;
   readonly autoConnectIpc?: boolean;
   readonly widgets?: CoreWidgetsOptions;
@@ -154,13 +162,15 @@ export function createIntegratedNasuIslandApp(
   const appScope = options.scope
     ? options.scope.createChild()
     : new LifecycleScope(options.timerDriver);
-  const translate: TranslatorFn = options.translate ?? ((msgid: string) => msgid);
 
   const initialSettings = options.settings
     ? readSettingsSnapshot(options.settings)
     : (options.initialSettings ?? DEFAULT_SETTINGS_SNAPSHOT);
 
   const bus = new SimpleIslandStateBus(initialSettings);
+
+  const translate: TranslatorFn = (msgid: string): string =>
+    translateExtensionLabel(bus.getSnapshot().settings.language, msgid, options.translate);
 
   const ipc: IpcClientHandle = options.ipc
     ? options.ipc
@@ -180,6 +190,9 @@ export function createIntegratedNasuIslandApp(
 
   let coordinatorRef: ShellCoordinator | null = null;
   let mountedHandles: ReadonlyMap<string, WidgetHandle> = new Map();
+  let widgetRenderSubScope: LifecycleScope | null = null;
+  let fallbackTimerScope: LifecycleScope | null = null;
+  let fallbackTimerHandle: TimerPomodoroWidgetHandle | null = null;
   let runtimeBridge: GnomeRuntimeBridge | null = options.runtimeBridge ?? null;
   let started = false;
   let disposed = false;
@@ -204,11 +217,54 @@ export function createIntegratedNasuIslandApp(
 
   registerCoreWidgets(registry, {
     ...(options.widgets?.fileTray ? { fileTray: options.widgets.fileTray } : {}),
+    ...(options.widgets?.bluetooth ? { bluetooth: options.widgets.bluetooth } : {}),
     timer: {
       ...options.widgets?.timer,
       onActivityChange: forwardTimerActivity,
     },
   });
+
+  const disposeFallbackTimer = (): void => {
+    if (fallbackTimerHandle) {
+      fallbackTimerHandle.dispose();
+      fallbackTimerHandle = null;
+    }
+    if (fallbackTimerScope && !fallbackTimerScope.isDisposed) {
+      fallbackTimerScope.dispose();
+    }
+    fallbackTimerScope = null;
+  };
+
+  const getOrCreateActiveTimerHandle = (): TimerPomodoroWidgetHandle | null => {
+    const mounted = mountedHandles.get(TIMER_WIDGET_ID);
+    if (isTimerWidgetHandle(mounted)) {
+      return mounted;
+    }
+    if (disposed) {
+      return null;
+    }
+    if (!fallbackTimerHandle) {
+      fallbackTimerScope = appScope.createChild();
+      const plugin = createTimerPomodoroWidgetPlugin({
+        ...options.widgets?.timer,
+        onActivityChange: forwardTimerActivity,
+      });
+      fallbackTimerHandle = plugin.mount({
+        scope: fallbackTimerScope,
+        bus,
+        ipc,
+        translate,
+      });
+      fallbackTimerScope.track(
+        fallbackTimerHandle.subscribe(() => {
+          if (!disposed) {
+            coordinatorRef?.requestRender();
+          }
+        }),
+      );
+    }
+    return fallbackTimerHandle;
+  };
 
   const settingsBridge: GSettingsBridge | null = options.settings
     ? appScope.track(
@@ -222,6 +278,38 @@ export function createIntegratedNasuIslandApp(
         }),
       )
     : null;
+
+  const refreshInitialSnapshots = (includePulseSnapshot: boolean): void => {
+    if (disposed) {
+      return;
+    }
+    safeFireAndForget(ipc.call('daemon.ping', {}));
+    const media = mountedHandles.get(MEDIA_WIDGET_ID);
+    const lyrics = mountedHandles.get(LYRICS_WIDGET_ID);
+    const pulse = mountedHandles.get(SYSTEM_PULSE_WIDGET_ID);
+    const mixer = mountedHandles.get(VOLUME_MIXER_WIDGET_ID);
+    const tray = mountedHandles.get(FILE_TRAY_WIDGET_ID);
+    const bluetooth = mountedHandles.get(BLUETOOTH_WIDGET_ID);
+
+    if (isMediaWidgetHandle(media)) {
+      safeFireAndForget(media.refreshPlayers());
+    }
+    if (isLyricsWidgetHandle(lyrics)) {
+      safeFireAndForget(lyrics.refreshPlayers());
+    }
+    if (includePulseSnapshot && isSystemPulseWidgetHandle(pulse)) {
+      safeFireAndForget(pulse.refreshSnapshot());
+    }
+    if (isVolumeMixerWidgetHandle(mixer)) {
+      safeFireAndForget(mixer.refresh());
+    }
+    if (isFileTrayWidgetHandle(tray)) {
+      safeFireAndForget(tray.refreshDownloads());
+    }
+    if (isBluetoothWidgetHandle(bluetooth)) {
+      safeFireAndForget(bluetooth.refresh());
+    }
+  };
 
   const syncWidgetsForMode = (mode: NookMode, triggerRefresh: boolean = true): void => {
     const media = mountedHandles.get(MEDIA_WIDGET_ID);
@@ -238,7 +326,7 @@ export function createIntegratedNasuIslandApp(
     const trayHandle = isFileTrayWidgetHandle(tray) ? tray : null;
     const bluetoothHandle = isBluetoothWidgetHandle(bluetooth) ? bluetooth : null;
 
-    if (disposed || mode === 'closed') {
+    if (disposed || mode === 'closed' || mode === 'timer') {
       mediaHandle?.close();
       pulseHandle?.close();
       return;
@@ -302,11 +390,43 @@ export function createIntegratedNasuIslandApp(
     }
   };
 
+  const subscribeMountedWidgetsForRender = (): void => {
+    if (widgetRenderSubScope && !widgetRenderSubScope.isDisposed) {
+      widgetRenderSubScope.dispose();
+    }
+    widgetRenderSubScope = null;
+    if (disposed) {
+      return;
+    }
+    widgetRenderSubScope = appScope.createChild();
+    const requestUpdate = (): void => {
+      if (!disposed) {
+        coordinatorRef?.requestRender();
+      }
+    };
+    for (const handle of mountedHandles.values()) {
+      if (
+        isMediaWidgetHandle(handle) ||
+        isLyricsWidgetHandle(handle) ||
+        isSystemPulseWidgetHandle(handle) ||
+        isVolumeMixerWidgetHandle(handle) ||
+        isFileTrayWidgetHandle(handle) ||
+        isBluetoothWidgetHandle(handle) ||
+        isTimerWidgetHandle(handle)
+      ) {
+        widgetRenderSubScope.track(handle.subscribe(requestUpdate));
+      }
+    }
+  };
+
   const handleWidgetsMounted = (handles: ReadonlyMap<string, WidgetHandle>): void => {
     mountedHandles = new Map(handles);
-    if (!mountedHandles.has(TIMER_WIDGET_ID)) {
+    if (mountedHandles.has(TIMER_WIDGET_ID)) {
+      disposeFallbackTimer();
+    } else if (!fallbackTimerHandle) {
       coordinatorRef?.activities.setTimerActivity(null);
     }
+    subscribeMountedWidgetsForRender();
     if (!disposed && coordinatorRef) {
       syncWidgetsForMode(coordinatorRef.nook.getMode(), true);
     }
@@ -344,8 +464,13 @@ export function createIntegratedNasuIslandApp(
 
   appScope.track(
     bus.subscribe('ipc.connection', ({ connected }) => {
-      if (!disposed && connected && coordinator.nook.isOpen()) {
+      if (disposed || !connected) {
+        return;
+      }
+      if (coordinator.nook.isOpen()) {
         syncWidgetsForMode(coordinator.nook.getMode(), true);
+      } else {
+        refreshInitialSnapshots(false);
       }
     }),
   );
@@ -375,8 +500,8 @@ export function createIntegratedNasuIslandApp(
     if (isSystemPulseWidgetHandle(handle)) {
       const vm = handle.getViewModel();
       const cpu = vm.cards[0]?.valueLabel ?? '0%';
-      const ram = vm.cards[1]?.valueLabel ?? '0%';
-      return `CPU ${cpu} · RAM ${ram}`;
+      const ram = vm.cards[1]?.valueLabel ?? '0.0 / 0.0 GB';
+      return `${translate('CPU')} ${cpu} · ${translate('Memory')} ${ram}`;
     }
     if (isFileTrayWidgetHandle(handle)) {
       const vm = handle.getViewModel();
@@ -395,6 +520,239 @@ export function createIntegratedNasuIslandApp(
     return '';
   };
 
+  const widgetProvider: NookWidgetSurfaceProvider = {
+    getMediaView() {
+      const rawMedia = mountedHandles.get(MEDIA_WIDGET_ID);
+      const rawLyrics = mountedHandles.get(LYRICS_WIDGET_ID);
+      const mediaHandle = isMediaWidgetHandle(rawMedia) ? rawMedia : null;
+      const lyricsHandle = isLyricsWidgetHandle(rawLyrics) ? rawLyrics : null;
+      const sourceHandle = mediaHandle ?? lyricsHandle;
+      if (!sourceHandle) {
+        return null;
+      }
+      const vm = sourceHandle.getViewModel();
+      const lyricsVm = lyricsHandle ? lyricsHandle.getViewModel().lyrics : vm.lyrics;
+      const activeLine =
+        lyricsVm.activeIndex >= 0 ? (lyricsVm.lines[lyricsVm.activeIndex]?.text ?? null) : null;
+      const nextLine =
+        lyricsVm.activeIndex >= 0 ? (lyricsVm.lines[lyricsVm.activeIndex + 1]?.text ?? null) : null;
+      return {
+        title: vm.track.title,
+        artist: vm.track.artist,
+        playbackStatus: vm.track.playbackStatus,
+        canControl: vm.track.canControl,
+        hasTrack: vm.track.hasTrack,
+        progressRatio: vm.seekBar.ratio,
+        elapsedLabel: vm.seekBar.elapsedLabel,
+        durationLabel: vm.seekBar.durationLabel,
+        fftBands: vm.fftBars.map((bar) => bar.value),
+        lyricsActiveLine: activeLine,
+        lyricsNextLine: nextLine,
+        lyricsEmptyLabel: lyricsVm.emptyLabel,
+        onControl: (action) => {
+          if (mediaHandle) {
+            safeFireAndForget(mediaHandle.control(action));
+          }
+        },
+        onSeekRatio: (ratio) => {
+          if (mediaHandle) {
+            safeFireAndForget(mediaHandle.seekByRatio(ratio));
+          }
+        },
+      };
+    },
+
+    getVolumeMixerView() {
+      const raw = mountedHandles.get(VOLUME_MIXER_WIDGET_ID);
+      if (!isVolumeMixerWidgetHandle(raw)) {
+        return null;
+      }
+      const vm = raw.getViewModel();
+      return {
+        streams: vm.streams.map((s) => ({
+          id: s.id,
+          appName: s.appName,
+          mediaName: s.mediaName,
+          percent: s.percent,
+          muted: s.muted,
+          isBoosted: s.isBoosted,
+        })),
+        outputs: vm.outputs.map((o) => ({
+          id: o.id,
+          description: o.description,
+          isDefault: o.isDefault,
+          volumePercent: o.volumePercent,
+          muted: o.muted,
+        })),
+        emptyStreamsLabel: vm.emptyStreamsLabel,
+        outputSectionLabel: vm.outputSectionLabel,
+        onToggleMute: (streamId) => {
+          safeFireAndForget(raw.toggleStreamMuted(streamId));
+        },
+        onStepVolume: (streamId, deltaPercent) => {
+          const existing = raw.getViewModel().streams.find((s) => s.id === streamId);
+          const nextPercent = Math.max(0, Math.min(200, (existing?.percent ?? 100) + deltaPercent));
+          safeFireAndForget(raw.setStreamVolumePercent(streamId, nextPercent));
+        },
+        onSelectOutput: (outputId) => {
+          safeFireAndForget(raw.setDefaultOutput(outputId));
+        },
+      };
+    },
+
+    getPulseView() {
+      const raw = mountedHandles.get(SYSTEM_PULSE_WIDGET_ID);
+      if (!isSystemPulseWidgetHandle(raw)) {
+        return null;
+      }
+      const st = raw.getState();
+      const vm = raw.getViewModel();
+      const latest = st.latestSample;
+      const ramCard = vm.cards.find((c) => c.id === 'ram');
+      const netCard = vm.cards.find((c) => c.id === 'network');
+      let temperatureC: number | null = null;
+      try {
+        temperatureC = options.readCpuTemperatureC?.() ?? null;
+      } catch {
+        temperatureC = null;
+      }
+      return {
+        cpuPercent: latest?.cpuPercent ?? 0,
+        ramPercent: computeRamPercent(latest),
+        ramLabel: ramCard?.valueLabel ?? '0.0 / 0.0 GB',
+        gpuPercent: latest?.gpuPercent ?? null,
+        networkLabel: netCard?.valueLabel ?? '↓ 0 B/s · ↑ 0 B/s',
+        powerWatts: latest?.powerWatts ?? null,
+        temperatureC,
+        sampleCount: vm.sampleCount,
+      };
+    },
+
+    getTimerView() {
+      const timerHandle = getOrCreateActiveTimerHandle();
+      if (!timerHandle) {
+        return null;
+      }
+      const vm = timerHandle.getViewModel();
+      return {
+        mode: vm.mode,
+        phaseLabel: vm.phaseLabel,
+        status: vm.status,
+        formattedTime: vm.formattedTime,
+        progressRatio: vm.progressRatio,
+        quickMinutes: vm.ruler.selectedMinutes,
+        canStart: vm.controls.canStart,
+        canPause: vm.controls.canPause,
+        canResume: vm.controls.canResume,
+        canReset: vm.controls.canReset,
+        onSetMode: (mode) => {
+          timerHandle.setMode(mode);
+        },
+        onSetQuickMinutes: (minutes) => {
+          timerHandle.setQuickMinutes(minutes);
+        },
+        onStart: () => {
+          timerHandle.start();
+        },
+        onPause: () => {
+          timerHandle.pause();
+        },
+        onResume: () => {
+          timerHandle.resume();
+        },
+        onReset: () => {
+          timerHandle.reset();
+        },
+      };
+    },
+
+    getBluetoothView() {
+      const raw = mountedHandles.get(BLUETOOTH_WIDGET_ID);
+      if (!isBluetoothWidgetHandle(raw)) {
+        return null;
+      }
+      const vm = raw.getViewModel();
+      return {
+        devices: vm.devices.map((d) => ({
+          address: d.address,
+          name: d.name,
+          connected: d.connected,
+          ...(d.batteryPercent !== undefined ? { batteryPercent: d.batteryPercent } : {}),
+          icon: d.icon,
+          busy: vm.busyAddress === d.address.toUpperCase(),
+        })),
+        emptyLabel: vm.emptyLabel,
+        onConnect: (address) => {
+          safeFireAndForget(raw.connectDevice(address));
+        },
+        onDisconnect: (address) => {
+          safeFireAndForget(raw.disconnectDevice(address));
+        },
+      };
+    },
+
+    getFileTrayView() {
+      const raw = mountedHandles.get(FILE_TRAY_WIDGET_ID);
+      if (!isFileTrayWidgetHandle(raw)) {
+        return null;
+      }
+      const vm = raw.getViewModel();
+      const downloadsDir = options.downloadsDirPath ?? null;
+      return {
+        trayItems: vm.trayItems.map((item) => ({
+          id: item.id,
+          name: item.name,
+          path: item.path,
+        })),
+        downloads: vm.downloads.map((dl) => ({
+          id: dl.id,
+          fileName: dl.fileName,
+          path: dl.path,
+          statusLabel: dl.statusLabel,
+          progressRatio: dl.progressRatio,
+          progressLabel: dl.progressLabel,
+        })),
+        emptyDownloadsLabel: vm.emptyDownloadsLabel,
+        downloadsDirPath: downloadsDir,
+        onOpenPath: (targetPath) => {
+          safeFireAndForget(raw.openPath(targetPath));
+        },
+        onOpenFolder: (filePath) => {
+          safeFireAndForget(raw.openContainingFolder(filePath));
+        },
+        onRemoveTrayFile: (filePath) => {
+          raw.removeFile(filePath);
+        },
+        onClearTray: () => {
+          raw.clearTray();
+        },
+        onOpenDownloadsDir: () => {
+          if (downloadsDir) {
+            safeFireAndForget(raw.openPath(downloadsDir));
+          } else if (vm.downloads[0]?.path) {
+            safeFireAndForget(raw.openContainingFolder(vm.downloads[0].path));
+          }
+        },
+      };
+    },
+  };
+
+  const getStatusBarExtras = (): Partial<StatusBarRuntimeInfo> => {
+    const rawBt = mountedHandles.get(BLUETOOTH_WIDGET_ID);
+    const rawMixer = mountedHandles.get(VOLUME_MIXER_WIDGET_ID);
+    const btState = isBluetoothWidgetHandle(rawBt) ? rawBt.getState() : null;
+    const mixerState = isVolumeMixerWidgetHandle(rawMixer) ? rawMixer.getState() : null;
+    const defaultOutput = mixerState?.outputs.find((o) => o.isDefault) ?? mixerState?.outputs[0];
+
+    return {
+      batteryPercent: btState?.battery?.percentage ?? null,
+      batteryCharging:
+        btState?.battery?.state === 'charging' || btState?.battery?.state === 'pending-charge',
+      bluetoothConnectedCount: btState ? btState.devices.filter((d) => d.connected).length : 0,
+      audioMuted: defaultOutput?.muted ?? false,
+    };
+  };
+
   const attachBridgeInternal = (bridge: GnomeRuntimeBridge): void => {
     if (disposed) {
       bridge.dispose();
@@ -411,6 +769,9 @@ export function createIntegratedNasuIslandApp(
         coordinator,
         settings: options.settings ?? null,
         getWidgetSummary,
+        widgetProvider,
+        getStatusBarExtras,
+        ...(options.openPreferences ? { openPreferences: options.openPreferences } : {}),
         translate,
       });
     }
@@ -445,6 +806,9 @@ export function createIntegratedNasuIslandApp(
           coordinator,
           settings: options.settings ?? null,
           getWidgetSummary,
+          widgetProvider,
+          getStatusBarExtras,
+          ...(options.openPreferences ? { openPreferences: options.openPreferences } : {}),
           translate,
         });
       }
@@ -474,6 +838,11 @@ export function createIntegratedNasuIslandApp(
       disposed = true;
       started = false;
       syncWidgetsForMode('closed', false);
+      disposeFallbackTimer();
+      if (widgetRenderSubScope && !widgetRenderSubScope.isDisposed) {
+        widgetRenderSubScope.dispose();
+      }
+      widgetRenderSubScope = null;
       coordinator.activities.setTimerActivity(null);
       runtimeBridge?.dispose();
       runtimeBridge = null;

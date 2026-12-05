@@ -2,6 +2,7 @@ import type { WidgetPlugin, WidgetRegistryContract } from '../contracts.js';
 import {
   BLUETOOTH_WIDGET_ID,
   createBluetoothWidgetPlugin,
+  type BluetoothWidgetOptions,
 } from './bluetooth.js';
 import {
   FILE_TRAY_WIDGET_ID,
@@ -51,6 +52,7 @@ export type CoreWidgetId = (typeof CORE_WIDGET_IDS)[number];
 export interface CoreWidgetsOptions {
   readonly fileTray?: FileTrayWidgetOptions;
   readonly timer?: TimerWidgetPluginOptions;
+  readonly bluetooth?: BluetoothWidgetOptions;
 }
 
 export function createCoreWidgets(options?: CoreWidgetsOptions): readonly WidgetPlugin[] {
@@ -61,7 +63,7 @@ export function createCoreWidgets(options?: CoreWidgetsOptions): readonly Widget
     createSystemPulseWidgetPlugin(),
     createFileTrayWidgetPlugin(options?.fileTray),
     createTimerPomodoroWidgetPlugin(options?.timer),
-    createBluetoothWidgetPlugin(),
+    createBluetoothWidgetPlugin(options?.bluetooth),
   ];
 }
 

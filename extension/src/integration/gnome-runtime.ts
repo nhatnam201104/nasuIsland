@@ -3,10 +3,17 @@ import type { Disposable, LifecycleScope, SignalTarget } from '../core/lifecycle
 import type { OsdWindowManagerLike } from '../hud/index.js';
 import {
   createGjsShellSurfaceAdapter,
+  DEFAULT_HOVER_LEAVE_GRACE_MS,
   SEAMLESS_TOP_BAR_HEIGHT_PX,
+  type GjsClutterActorAlignLike,
+  type GjsClutterAnimationModeLike,
   type GjsClutterOrientationLike,
+  type GjsGrapheneLike,
   type GjsLayoutManagerLike,
+  type GjsPangoLike,
+  type GjsShellBlurLike,
   type GjsShellRuntimeModules,
+  type NookWidgetSurfaceProvider,
   type SeamlessBarSlotLayout,
   type ShellCoordinator,
   type ShellSurfaceAdapter,
@@ -20,6 +27,17 @@ export interface GnomePanelLike {
   reactive?: boolean;
   height?: number;
   style_class?: string;
+  readonly statusArea?: {
+    readonly quickSettings?: {
+      readonly menu?: {
+        toggle?(): void;
+      } | null;
+    } | null;
+  } | null;
+}
+
+export interface GnomeOverviewLike {
+  toggle?(): void;
 }
 
 export interface GnomeWmLike {
@@ -46,6 +64,8 @@ export interface GnomeClutterLike {
     readonly BUTTON_PRESS?: number;
   };
   readonly Orientation?: GjsClutterOrientationLike;
+  readonly AnimationMode?: GjsClutterAnimationModeLike;
+  readonly ActorAlign?: GjsClutterActorAlignLike;
   readonly KEY_Escape?: number;
   readonly EVENT_STOP?: boolean;
   readonly EVENT_PROPAGATE?: boolean;
@@ -57,7 +77,7 @@ export interface GnomeMetaLike {
   };
 }
 
-export interface GnomeShellLike {
+export interface GnomeShellLike extends GjsShellBlurLike {
   readonly ActionMode?: {
     readonly NORMAL?: number;
     readonly OVERVIEW?: number;
@@ -88,12 +108,14 @@ export interface GnomeBackendLike {
   get_monitor_manager?(): GnomeMonitorManagerLike | null;
 }
 
+export interface GnomeDisplayLike extends Partial<SignalTarget> {
+  get_monitor_name?(index: number): string | null;
+}
+
 export interface GnomeGlobalLike {
   readonly stage?: SignalTarget | null;
   readonly backend?: GnomeBackendLike | null;
-  readonly display?: {
-    get_monitor_name?(index: number): string | null;
-  } | null;
+  readonly display?: GnomeDisplayLike | null;
   readonly workspace_manager?:
     | ({
         get_active_workspace_index?(): number;
@@ -108,11 +130,14 @@ export interface GnomeRuntimeModules extends GjsShellRuntimeModules {
     };
     readonly osdWindowManager?: OsdWindowManagerLike | null;
     readonly panel?: GnomePanelLike | null;
+    readonly overview?: GnomeOverviewLike | null;
     readonly wm?: GnomeWmLike | null;
   };
   readonly Clutter?: GnomeClutterLike;
   readonly Meta?: GnomeMetaLike;
   readonly Shell?: GnomeShellLike;
+  readonly Graphene?: GjsGrapheneLike;
+  readonly Pango?: GjsPangoLike;
   readonly global?: GnomeGlobalLike;
 }
 
@@ -122,6 +147,9 @@ export interface GnomeRuntimeAttachContext {
   readonly coordinator: ShellCoordinator;
   readonly settings?: GSettingsLike | null;
   readonly getWidgetSummary?: (widgetId: string) => string;
+  readonly widgetProvider?: NookWidgetSurfaceProvider;
+  readonly getStatusBarExtras?: () => Partial<StatusBarRuntimeInfo>;
+  readonly openPreferences?: () => void;
   readonly translate?: TranslatorFn;
 }
 
@@ -148,6 +176,7 @@ const DEFAULT_CLUTTER_KEY_PRESS = 1;
 const DEFAULT_CLUTTER_BUTTON_PRESS = 6;
 const DEFAULT_KEY_ESCAPE = 0xff1b;
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
+const NOOK_BRIDGE_VERTICAL_PADDING_PX = 12;
 
 function isSignalTarget(value: unknown): value is SignalTarget {
   return (
@@ -167,6 +196,22 @@ function pointInBounds(x: number, y: number, bounds: SeamlessBarSlotLayout | nul
     x <= bounds.x + bounds.width &&
     y >= bounds.y &&
     y <= bounds.y + bounds.height
+  );
+}
+
+function pointInNookBridge(
+  x: number,
+  y: number,
+  nookBounds: SeamlessBarSlotLayout | null,
+): boolean {
+  if (!nookBounds) {
+    return false;
+  }
+  return (
+    x >= nookBounds.x &&
+    x <= nookBounds.x + nookBounds.width &&
+    y >= nookBounds.y - NOOK_BRIDGE_VERTICAL_PADDING_PX &&
+    y <= nookBounds.y
   );
 }
 
@@ -246,6 +291,8 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
   const clutterSpecifier = ['gi:', '//Clutter'].join('');
   const metaSpecifier = ['gi:', '//Meta'].join('');
   const shellSpecifier = ['gi:', '//Shell'].join('');
+  const grapheneSpecifier = ['gi:', '//Graphene'].join('');
+  const pangoSpecifier = ['gi:', '//Pango'].join('');
   const mainSpecifier = ['resource:', '///org/gnome/shell/ui/main.js'].join('');
 
   try {
@@ -255,7 +302,7 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
       return null;
     }
 
-    const [clutterMod, metaMod, shellMod] = await Promise.all([
+    const [clutterMod, metaMod, shellMod, grapheneMod, pangoMod] = await Promise.all([
       import(clutterSpecifier)
         .then((mod) => (mod as { default?: GnomeClutterLike }).default)
         .catch(() => undefined),
@@ -264,6 +311,12 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
         .catch(() => undefined),
       import(shellSpecifier)
         .then((mod) => (mod as { default?: GnomeShellLike }).default)
+        .catch(() => undefined),
+      import(grapheneSpecifier)
+        .then((mod) => (mod as { default?: GjsGrapheneLike }).default)
+        .catch(() => undefined),
+      import(pangoSpecifier)
+        .then((mod) => (mod as { default?: GjsPangoLike }).default)
         .catch(() => undefined),
     ]);
 
@@ -277,14 +330,23 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
           ? { osdWindowManager: mainMod.osdWindowManager }
           : {}),
         ...(mainMod.panel !== undefined ? { panel: mainMod.panel } : {}),
+        ...(mainMod.overview !== undefined ? { overview: mainMod.overview } : {}),
         ...(mainMod.wm !== undefined ? { wm: mainMod.wm } : {}),
       },
       ...(clutterMod ? { Clutter: clutterMod } : {}),
       ...(metaMod ? { Meta: metaMod } : {}),
       ...(shellMod ? { Shell: shellMod } : {}),
+      ...(grapheneMod ? { Graphene: grapheneMod } : {}),
+      ...(pangoMod ? { Pango: pangoMod } : {}),
       ...(shellGlobal ? { global: shellGlobal } : {}),
+      hasShellGlobal: Boolean(shellGlobal?.stage),
     };
-  } catch {
+  } catch (err) {
+    console.warn(
+      '[nasuIsland]',
+      'Failed to load GNOME Shell runtime modules:',
+      err instanceof Error ? err.message : String(err),
+    );
     return null;
   }
 }
@@ -325,8 +387,6 @@ function applyPanelTopBarMode(savedTargets: readonly SavedPanelState[], mode: To
         saved.target.reactive = saved.reactive;
       }
     } else {
-      // seamless-full-width and auto-hide hide stock panel without destroying it or altering
-      // liquid-glass / blur-my-shell styles, so restore() returns 100% original state.
       saved.target.visible = false;
     }
   }
@@ -355,52 +415,30 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
   let attached = false;
   let disposed = false;
 
+  const translate = (msgid: string): string => attachContext?.translate?.(msgid) ?? msgid;
+
   const readStatusBarInfo = (): StatusBarRuntimeInfo => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
-
-    let workspaceIndex = 0;
-    try {
-      const idx = modules.global?.workspace_manager?.get_active_workspace_index?.();
-      if (typeof idx === 'number' && Number.isFinite(idx) && idx >= 0) {
-        workspaceIndex = idx;
-      }
-    } catch {
-      workspaceIndex = 0;
-    }
-
-    let activeAppLabel = 'Desktop';
-    try {
-      const tracker = modules.Shell?.WindowTracker?.get_default?.();
-      const appName = tracker?.focus_app?.get_name?.();
-      if (typeof appName === 'string' && appName.trim().length > 0) {
-        activeAppLabel = appName.trim();
-      }
-    } catch {
-      activeAppLabel = 'Desktop';
-    }
-
+    const wsIndex = modules.global?.workspace_manager?.get_active_workspace_index?.() ?? 0;
+    const focusAppName =
+      modules.Shell?.WindowTracker?.get_default?.()?.focus_app?.get_name?.() ?? null;
     const languageLabel = attachContext?.bus.getSnapshot().settings.language ?? 'vi';
+    const extras = attachContext?.getStatusBarExtras?.() ?? {};
     return {
-      workspaceLabel: `WS ${workspaceIndex + 1}`,
-      activeAppLabel,
+      workspaceLabel: `WS ${Math.max(1, wsIndex + 1)}`,
+      activeAppLabel:
+        focusAppName && focusAppName.trim().length > 0 ? focusAppName.trim() : translate('Desktop'),
       clockLabel: `${hh}:${mm}`,
       languageLabel,
       statusSummary: 'Wi-Fi · BT · Vol · Bat',
+      ...extras,
     };
   };
 
   const readTopPanelHeight = (): number => {
-    const panelBoxHeight = modules.Main.layoutManager.panelBox?.height;
-    if (
-      typeof panelBoxHeight === 'number' &&
-      Number.isFinite(panelBoxHeight) &&
-      panelBoxHeight > 0
-    ) {
-      return Math.round(panelBoxHeight);
-    }
-    const panelHeight = modules.Main.panel?.height;
+    const panelHeight = modules.Main.layoutManager.panelBox?.height ?? modules.Main.panel?.height;
     if (typeof panelHeight === 'number' && Number.isFinite(panelHeight) && panelHeight > 0) {
       return Math.round(panelHeight);
     }
@@ -412,15 +450,71 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     return 0;
   };
 
+  const proxyWidgetProvider: NookWidgetSurfaceProvider = {
+    getMediaView: () => attachContext?.widgetProvider?.getMediaView() ?? null,
+    getVolumeMixerView: () => attachContext?.widgetProvider?.getVolumeMixerView() ?? null,
+    getPulseView: () => attachContext?.widgetProvider?.getPulseView() ?? null,
+    getTimerView: () => attachContext?.widgetProvider?.getTimerView() ?? null,
+    getBluetoothView: () => attachContext?.widgetProvider?.getBluetoothView() ?? null,
+    getFileTrayView: () => attachContext?.widgetProvider?.getFileTrayView() ?? null,
+  };
+
   const surfaceAdapter = createGjsShellSurfaceAdapter(modules, {
     connectorResolver: (index) => resolveGnomeMonitorConnector(modules, index),
     getTopPanelHeight: readTopPanelHeight,
     getStatusBarInfo: readStatusBarInfo,
     getWidgetSummary: (widgetId) => attachContext?.getWidgetSummary?.(widgetId) ?? '',
-    translate: (msgid) => attachContext?.translate?.(msgid) ?? msgid,
+    widgetProvider: proxyWidgetProvider,
+    translate,
     onSelectNookMode: (mode) => {
       if (!disposed) {
         attachContext?.coordinator.setNookMode(mode);
+      }
+    },
+    onToggleNookFromPill: () => {
+      if (!disposed) {
+        attachContext?.coordinator.toggleNookFromPill();
+      }
+    },
+    onCloseNook: () => {
+      if (!disposed) {
+        attachContext?.coordinator.closeNook('close-button');
+      }
+    },
+    onOutsideClick: () => {
+      if (!disposed) {
+        attachContext?.coordinator.handleOutsideClick();
+      }
+    },
+    onTopBarPointerLeave: () => {
+      if (!disposed) {
+        attachContext?.coordinator.handleTopBarPointerLeave();
+      }
+    },
+    onOpenPreferences: () => {
+      if (!disposed) {
+        attachContext?.coordinator.closeNook('programmatic');
+        attachContext?.openPreferences?.();
+      }
+    },
+    onToggleOverview: () => {
+      if (!disposed) {
+        attachContext?.coordinator.closeNook('programmatic');
+        try {
+          modules.Main.overview?.toggle?.();
+        } catch {
+          // Ignore if Main.overview is unavailable.
+        }
+      }
+    },
+    onToggleQuickSettings: () => {
+      if (!disposed) {
+        attachContext?.coordinator.closeNook('programmatic');
+        try {
+          modules.Main.panel?.statusArea?.quickSettings?.menu?.toggle?.();
+        } catch {
+          // Ignore if Quick Settings menu is unavailable.
+        }
       }
     },
     onNookBoundsChange: (bounds) => {
@@ -469,18 +563,21 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
       const [pointerX, pointerY] = coords;
       if (coordinator.nook.isOpen()) {
         const insideNook = pointInBounds(pointerX, pointerY, currentNookBounds);
+        const insideBridge = pointInNookBridge(pointerX, pointerY, currentNookBounds);
         const insideAnyBar = coordinator
           .getMonitorLayouts()
           .some((layout) => pointInBounds(pointerX, pointerY, layout.barBounds));
-        if (insideNook) {
+        if (insideNook || insideBridge) {
+          coordinator.cancelHoverLeaveCollapse();
           return propagate;
         }
         if (insideAnyBar) {
+          coordinator.cancelHoverLeaveCollapse();
           coordinator.handlePointerMove(pointerX, pointerY);
           return propagate;
         }
         if (coordinator.hover.getSnapshot().nookExpandedByHover) {
-          coordinator.handlePointerLeave();
+          coordinator.scheduleHoverLeaveCollapse(DEFAULT_HOVER_LEAVE_GRACE_MS);
         } else {
           coordinator.handlePointerMove(pointerX, pointerY);
         }
@@ -501,10 +598,19 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     }
 
     if (eventType === buttonPressType) {
+      const coords = event.get_coords?.();
       if (!coordinator.nook.isOpen()) {
+        if (coords) {
+          const [clickX, clickY] = coords;
+          const insideAnyBar = coordinator
+            .getMonitorLayouts()
+            .some((layout) => pointInBounds(clickX, clickY, layout.barBounds));
+          if (insideAnyBar) {
+            coordinator.hover.cancelPendingDwell();
+          }
+        }
         return propagate;
       }
-      const coords = event.get_coords?.();
       if (!coords) {
         return propagate;
       }
@@ -596,7 +702,21 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         bridgeScope.connectSignal(stage, 'captured-event', handleStageEvent);
       }
 
-      // 5. Refresh top-bar workspace label and clock via LifecycleScope.
+      // 5. Auto-close Nook and refresh focused app label when Wayland window focus changes.
+      const display = modules.global?.display;
+      if (display && isSignalTarget(display)) {
+        bridgeScope.connectSignal(display, 'notify::focus-window', () => {
+          if (disposed) {
+            return;
+          }
+          const closed = context.coordinator.handleFocusWindowChanged();
+          if (!closed) {
+            context.coordinator.requestRender();
+          }
+        });
+      }
+
+      // 6. Refresh top-bar workspace label and clock via LifecycleScope.
       const wsManager = modules.global?.workspace_manager;
       if (wsManager && isSignalTarget(wsManager)) {
         bridgeScope.connectSignal(wsManager, 'active-workspace-changed', () => {

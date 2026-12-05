@@ -257,3 +257,105 @@ msgstr "Nghỉ dài"
 
 msgid "No connected Bluetooth devices"
 msgstr "Chưa có thiết bị Bluetooth kết nối"
+
+msgid "Nook"
+msgstr "Nook"
+
+msgid "Online"
+msgstr "Trực tuyến"
+
+msgid "Offline"
+msgstr "Ngoại tuyến"
+
+msgid "Active"
+msgstr "Đang hoạt động"
+
+msgid "Desktop"
+msgstr "Màn hình nền"
+
+msgid "Settings"
+msgstr "Cài đặt"
+
+msgid "Close"
+msgstr "Đóng"
+
+msgid "Quick Settings"
+msgstr "Cài đặt nhanh"
+
+msgid "Volume"
+msgstr "Âm lượng"
+
+msgid "Muted"
+msgstr "Đã tắt tiếng"
+
+msgid "Brightness"
+msgstr "Độ sáng"
+
+msgid "Mute"
+msgstr "Tắt tiếng"
+
+msgid "Unmute"
+msgstr "Bật tiếng"
+
+msgid "Play"
+msgstr "Phát"
+
+msgid "Pause"
+msgstr "Tạm dừng"
+
+msgid "Previous"
+msgstr "Trước"
+
+msgid "Next"
+msgstr "Sau"
+
+msgid "Start"
+msgstr "Bắt đầu"
+
+msgid "Resume"
+msgstr "Tiếp tục"
+
+msgid "Pomodoro"
+msgstr "Pomodoro"
+
+msgid "Temperature"
+msgstr "Nhiệt độ"
+
+msgid "Connect"
+msgstr "Kết nối"
+
+msgid "Disconnect"
+msgstr "Ngắt kết nối"
+
+msgid "Connected"
+msgstr "Đã kết nối"
+
+msgid "Disconnected"
+msgstr "Chưa kết nối"
+
+msgid "No Bluetooth devices"
+msgstr "Chưa có thiết bị Bluetooth"
+
+msgid "Open"
+msgstr "Mở"
+
+msgid "Open folder"
+msgstr "Mở thư mục"
+
+msgid "Open Downloads"
+msgstr "Mở thư mục Tải xuống"
+
+msgid "Remove"
+msgstr "Xóa"
+
+msgid "Clear tray"
+msgstr "Xóa khay"
+
+msgid "streams"
+msgstr "luồng"
+
+msgid "files"
+msgstr "tệp"
+
+msgid "min"
+msgstr "p"

@@ -10,6 +10,7 @@ export interface IpcTransportCallbacks {
 export interface IpcTransportConnection extends Disposable {
   write(data: string): void;
   readonly isOpen: boolean;
+  readonly resolvedSocketPath?: string;
 }
 
 export interface IpcTransport {
@@ -65,6 +66,7 @@ export interface GjsGioFacade {
 
 export interface GjsGLibFacade {
   readonly PRIORITY_DEFAULT: number;
+  get_user_runtime_dir?(): string | null;
   getenv?(name: string): string | null;
 }
 
@@ -255,12 +257,18 @@ async function loadGjsTransportModules(): Promise<GjsTransportModules | null> {
   }
 }
 
+const FALLBACK_TMP_SOCKET_PATH = resolveDefaultSocketPath(undefined);
+
 export function resolveRuntimeSocketPath(explicitPath?: string, glib?: GjsGLibFacade): string {
   if (explicitPath && explicitPath.trim().length > 0) {
-    return explicitPath;
+    return explicitPath.trim();
+  }
+  const userRuntimeDir = glib?.get_user_runtime_dir?.() ?? undefined;
+  if (userRuntimeDir && userRuntimeDir.trim().length > 0) {
+    return resolveDefaultSocketPath(userRuntimeDir);
   }
   const glibRuntimeDir = glib?.getenv?.('XDG_RUNTIME_DIR') ?? undefined;
-  if (glibRuntimeDir) {
+  if (glibRuntimeDir && glibRuntimeDir.trim().length > 0) {
     return resolveDefaultSocketPath(glibRuntimeDir);
   }
   const maybeProcess = (globalThis as { process?: { env?: Record<string, string | undefined> } })
@@ -285,8 +293,13 @@ export function createGjsUnixSocketTransport(injectedModules?: GjsTransportModul
       cachedModules = modules;
 
       const { Gio, GLib } = modules;
+      const trimmedInput = socketPath.trim();
+      const effectiveSocketPath =
+        trimmedInput.length === 0 || trimmedInput === FALLBACK_TMP_SOCKET_PATH
+          ? resolveRuntimeSocketPath(undefined, GLib)
+          : trimmedInput;
       const client = new Gio.SocketClient();
-      const address = Gio.UnixSocketAddress.new(socketPath);
+      const address = Gio.UnixSocketAddress.new(effectiveSocketPath);
       const cancellable = new Gio.Cancellable();
 
       const connection = await new Promise<GjsSocketConnectionLike>((resolve, reject) => {
@@ -375,12 +388,16 @@ export function createGjsUnixSocketTransport(injectedModules?: GjsTransportModul
         get isOpen(): boolean {
           return open;
         },
+        resolvedSocketPath: effectiveSocketPath,
         write(data: string): void {
           if (!open) {
             throw new Error('Cannot write to a closed Unix Domain Socket connection');
           }
           const bytes = encodeUtf8(data);
-          output.write_all(bytes, cancellable);
+          const result = output.write_all(bytes, cancellable);
+          if (Array.isArray(result) && result[0] === false) {
+            throw new Error(`Failed to write full IPC frame to "${effectiveSocketPath}"`);
+          }
           output.flush?.(cancellable);
         },
         dispose(): void {

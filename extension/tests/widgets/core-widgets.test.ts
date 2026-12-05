@@ -27,6 +27,7 @@ import {
   AESTHETIC_V3_TOKENS,
   PULSE_HISTORY_LIMIT,
   clampAudioVolume,
+  createBluetoothWidgetPlugin,
   createFileTrayWidgetPlugin,
   createLyricsWidgetPlugin,
   createMediaWidgetPlugin,
@@ -34,6 +35,7 @@ import {
   createTimerPomodoroWidgetPlugin,
   createVolumeMixerWidgetPlugin,
   findActiveLyricsLineIndex,
+  formatBluezDeviceObjectPath,
   formatCountdownMs,
   type TimerFinishedEvent,
   type TimerLiveActivityEvent,
@@ -286,19 +288,23 @@ test('Media & Synced Lyrics (#6/#7): MPRIS2 controls, 16-band flat FFT subscribe
   assert.equal(seeked, playerSpotify.durationMs);
   assert.equal(media.getState().activeLyricIndex, 2);
 
-  // Switch player manually
+  // Switch player manually to paused Firefox -> FFT unsubscribes automatically to keep idle CPU ~0
   media.selectPlayer(playerFirefox.playerId);
   assert.equal(media.getState().selectedPlayerId, playerFirefox.playerId);
+  assert.equal(ipc.activeChannels.has('fft'), false);
 
-  // Closing unsubscribes FFT back to 0 and clears bars
+  // Opening while paused stays unsubscribed; switching back to playing Spotify re-subscribes FFT
   media.close();
   media.close();
   assert.equal(ipc.activeChannels.has('fft'), false);
   assert.deepEqual(media.getState().fftBands, Array.from({ length: 16 }, () => 0));
 
-  // Strictly idempotent dispose also cleans up open FFT subscription
   media.open();
+  assert.equal(ipc.activeChannels.has('fft'), false);
+  media.selectPlayer(playerSpotify.playerId);
   assert.equal(ipc.activeChannels.get('fft'), 1);
+
+  // Strictly idempotent dispose cleans up active FFT subscription
   media.dispose();
   media.dispose();
   assert.equal(ipc.activeChannels.has('fft'), false);
@@ -686,4 +692,76 @@ test('Aesthetic v3 guard: widget color tokens contain zero AI neon hues or CSS g
   const serialized = JSON.stringify(AESTHETIC_V3_TOKENS);
   assert.equal(/#(a855f7|ec4899|8b5cf6|d946ef|c026d3|9333ea|7c3aed|f472b6)/i.test(serialized), false);
   assert.equal(/\b(linear|radial|conic)-gradient\s*\(/i.test(serialized), false);
+});
+
+test('Bluetooth widget: validates MAC path, lists paired devices sorted connected-first, and connects/disconnects via driver', async () => {
+  assert.equal(
+    formatBluezDeviceObjectPath('64:68:76:5f:7f:34'),
+    '/org/bluez/hci0/dev_64_68_76_5F_7F_34',
+  );
+  assert.equal(formatBluezDeviceObjectPath('../evil/path'), null);
+  assert.equal(formatBluezDeviceObjectPath('ZZ:BB:CC:DD:EE:FF'), null);
+
+  let devices = [
+    {
+      address: '64:68:76:5F:7F:34',
+      name: 'EDIFIER W820NB Plus',
+      connected: false,
+      icon: 'audio-headset',
+    },
+    {
+      address: 'C6:54:46:0C:CB:4D',
+      name: 'MX Master 3S',
+      connected: true,
+      batteryPercent: 77,
+      icon: 'input-mouse',
+    },
+  ];
+  const driverCalls: string[] = [];
+
+  const ipc = new FakeIpcClient(async (method) => {
+    if (method === 'bluetooth.listDevices') {
+      return { devices } as never;
+    }
+    if (method === 'battery.getState') {
+      return { percentage: 80, state: 'pending-charge', lowSticky: false } as never;
+    }
+    throw new Error(`Unexpected method ${method}`);
+  });
+
+  const { scope, ctx } = createContext(ipc);
+  const bt = createBluetoothWidgetPlugin({
+    controlDriver: {
+      async connect(address: string): Promise<boolean> {
+        driverCalls.push(`connect:${address}`);
+        devices = devices.map((d) => (d.address === address ? { ...d, connected: true } : d));
+        return true;
+      },
+      async disconnect(address: string): Promise<boolean> {
+        driverCalls.push(`disconnect:${address}`);
+        devices = devices.map((d) => (d.address === address ? { ...d, connected: false } : d));
+        return true;
+      },
+    },
+  }).mount(ctx);
+
+  await bt.refresh();
+  const vmBefore = bt.getViewModel();
+  assert.equal(vmBefore.devices.length, 2);
+  assert.equal(vmBefore.devices[0]?.name, 'MX Master 3S');
+  assert.equal(vmBefore.devices[1]?.name, 'EDIFIER W820NB Plus');
+
+  assert.equal(await bt.connectDevice('64:68:76:5F:7F:34'), true);
+  assert.deepEqual(driverCalls, ['connect:64:68:76:5F:7F:34']);
+  assert.equal(bt.getViewModel().connectedDevices.length, 2);
+
+  assert.equal(await bt.disconnectDevice('C6:54:46:0C:CB:4D'), true);
+  assert.deepEqual(driverCalls, ['connect:64:68:76:5F:7F:34', 'disconnect:C6:54:46:0C:CB:4D']);
+  assert.equal(bt.getViewModel().connectedDevices.length, 1);
+
+  assert.equal(await bt.connectDevice('invalid-mac'), false);
+
+  bt.dispose();
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
 });

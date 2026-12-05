@@ -24,16 +24,17 @@ test('ModeRouter: switches across closed/nook/music/tray/mixer and closes on Esc
     transitions.push(`${ev.previous}->${ev.current}:${ev.reason}`);
   });
 
-  assert.deepEqual(NOOK_MODES, ['closed', 'nook', 'music', 'tray', 'mixer']);
+  assert.deepEqual(NOOK_MODES, ['closed', 'nook', 'music', 'tray', 'mixer', 'timer']);
   assert.equal(nook.getMode(), 'closed');
 
   // Shortcut opens nook.
   assert.equal(nook.handleShortcut(), 'nook');
   assert.equal(bus.getSnapshot().mode, 'nook');
 
-  // Switch between music, tray, mixer.
+  // Switch between music, tray, timer, mixer.
   assert.equal(nook.setMode('music', 'tab-click'), 'music');
   assert.equal(nook.setMode('tray', 'tab-click'), 'tray');
+  assert.equal(nook.setMode('timer', 'tab-click'), 'timer');
   assert.equal(nook.setMode('mixer', 'tab-click'), 'mixer');
   assert.equal(bus.getSnapshot().mode, 'nook');
 

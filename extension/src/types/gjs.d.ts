@@ -3,7 +3,14 @@ declare module 'gi://GLib' {
     readonly PRIORITY_DEFAULT: number;
     readonly SOURCE_CONTINUE: boolean;
     readonly SOURCE_REMOVE: boolean;
+    readonly UserDirectory?: {
+      readonly DIRECTORY_DOWNLOAD: number;
+    };
     timeout_add(priority: number, intervalMs: number, callback: () => boolean): number;
+    get_user_runtime_dir(): string;
+    getenv(name: string): string | null;
+    get_user_special_dir?(directory: number): string | null;
+    file_get_contents?(path: string): [boolean, Uint8Array];
     Source: {
       remove(sourceId: number): boolean;
     };
@@ -34,6 +41,7 @@ declare module 'resource:///org/gnome/shell/extensions/extension.js' {
     public constructor(metadata: ExtensionMetadata);
     public getSettings(schema?: string): ExtensionGSettings;
     public gettext(msgid: string): string;
+    public openPreferences(): void;
     public enable(): void;
     public disable(): void;
   }

@@ -33,9 +33,16 @@ export interface HoverZoneControllerOptions {
   readonly onChange?: (snapshot: HoverZoneSnapshot) => void;
 }
 
+export const DEFAULT_HOVER_CLOSE_COOLDOWN_MS = 350 as const;
+export const DEFAULT_HOVER_LEAVE_GRACE_MS = 450 as const;
+
 export interface HoverZoneController extends Disposable {
   handlePointerMove(pointerX: number, pointerY: number): HoverZoneSnapshot;
   handlePointerLeave(): HoverZoneSnapshot;
+  scheduleLeaveCollapse(graceMs?: number): void;
+  cancelLeaveCollapse(): void;
+  pinNookOpen(): void;
+  suppressHoverFor(cooldownMs?: number): void;
   syncNookOpenState(isOpen: boolean): void;
   cancelPendingDwell(): void;
   getSnapshot(): HoverZoneSnapshot;
@@ -81,8 +88,13 @@ export function createHoverZoneController(
   let zone: HoverZone = 'outside';
   let activeMonitor: string | null = null;
   let seamlessBarRevealed = false;
+  let nookIsOpen = false;
   let nookExpandedByHover = false;
   let dwellTimerHandle: number | null = null;
+  let leaveCollapseTimerHandle: number | null = null;
+  let cooldownTimerHandle: number | null = null;
+  let hoverSuppressed = false;
+  let requireCenterExitBeforeHover = false;
   let pendingMonitor: string | null = null;
   let disposed = false;
 
@@ -111,8 +123,29 @@ export function createHoverZoneController(
     pendingMonitor = null;
   };
 
+  const cancelLeaveCollapseInternal = (): void => {
+    if (leaveCollapseTimerHandle !== null && !ownScope.isDisposed) {
+      ownScope.removeTimeout(leaveCollapseTimerHandle);
+    }
+    leaveCollapseTimerHandle = null;
+  };
+
+  const cancelCooldownInternal = (): void => {
+    if (cooldownTimerHandle !== null && !ownScope.isDisposed) {
+      ownScope.removeTimeout(cooldownTimerHandle);
+    }
+    cooldownTimerHandle = null;
+    hoverSuppressed = false;
+  };
+
   const scheduleCenterDwell = (monitorConnector: string, delayMs: number): void => {
-    if (disposed || nookExpandedByHover) {
+    if (
+      disposed ||
+      nookIsOpen ||
+      nookExpandedByHover ||
+      hoverSuppressed ||
+      requireCenterExitBeforeHover
+    ) {
       return;
     }
     if (dwellTimerHandle !== null && pendingMonitor === monitorConnector) {
@@ -167,18 +200,22 @@ export function createHoverZoneController(
       activeMonitor = classification.monitor?.connector ?? null;
 
       if (classification.zone === 'side') {
+        requireCenterExitBeforeHover = false;
         cancelPendingDwell();
+        cancelLeaveCollapseInternal();
         seamlessBarRevealed = true;
         return emitSnapshot();
       }
 
       if (classification.zone === 'center' && classification.monitor) {
+        cancelLeaveCollapseInternal();
         seamlessBarRevealed = true;
         scheduleCenterDwell(classification.monitor.connector, settings.hoverDelayMs);
         return emitSnapshot();
       }
 
       // Pointer left top edge band.
+      requireCenterExitBeforeHover = false;
       cancelPendingDwell();
       seamlessBarRevealed = false;
       return emitSnapshot();
@@ -188,7 +225,9 @@ export function createHoverZoneController(
       if (disposed) {
         return buildSnapshot();
       }
+      requireCenterExitBeforeHover = false;
       cancelPendingDwell();
+      cancelLeaveCollapseInternal();
       zone = 'outside';
       activeMonitor = null;
       seamlessBarRevealed = false;
@@ -199,9 +238,81 @@ export function createHoverZoneController(
       return emitSnapshot();
     },
 
+    scheduleLeaveCollapse(graceMs: number = DEFAULT_HOVER_LEAVE_GRACE_MS): void {
+      if (disposed || !nookExpandedByHover || leaveCollapseTimerHandle !== null) {
+        return;
+      }
+      const safeDelay = Math.max(0, Math.round(graceMs));
+      if (safeDelay === 0) {
+        controller.handlePointerLeave();
+        return;
+      }
+      try {
+        leaveCollapseTimerHandle = ownScope.addTimeout(safeDelay, () => {
+          leaveCollapseTimerHandle = null;
+          if (!disposed && nookExpandedByHover) {
+            controller.handlePointerLeave();
+          }
+        });
+      } catch {
+        // Fallback without TimerDriver: collapse immediately.
+        leaveCollapseTimerHandle = null;
+        controller.handlePointerLeave();
+      }
+    },
+
+    cancelLeaveCollapse(): void {
+      cancelLeaveCollapseInternal();
+    },
+
+    pinNookOpen(): void {
+      if (disposed) {
+        return;
+      }
+      cancelPendingDwell();
+      cancelLeaveCollapseInternal();
+      if (nookExpandedByHover) {
+        nookExpandedByHover = false;
+        emitSnapshot();
+      }
+    },
+
+    suppressHoverFor(cooldownMs: number = DEFAULT_HOVER_CLOSE_COOLDOWN_MS): void {
+      if (disposed) {
+        return;
+      }
+      cancelPendingDwell();
+      cancelLeaveCollapseInternal();
+      cancelCooldownInternal();
+      if (zone === 'center') {
+        requireCenterExitBeforeHover = true;
+      }
+      const safeCooldown = Math.max(0, Math.round(cooldownMs));
+      if (safeCooldown === 0) {
+        return;
+      }
+      try {
+        hoverSuppressed = true;
+        cooldownTimerHandle = ownScope.addTimeout(safeCooldown, () => {
+          cooldownTimerHandle = null;
+          hoverSuppressed = false;
+        });
+      } catch {
+        cooldownTimerHandle = null;
+        hoverSuppressed = false;
+      }
+    },
+
     syncNookOpenState(isOpen: boolean): void {
       if (disposed) {
         return;
+      }
+      nookIsOpen = isOpen;
+      if (isOpen) {
+        cancelPendingDwell();
+      }
+      if (!isOpen) {
+        cancelLeaveCollapseInternal();
       }
       if (!isOpen && nookExpandedByHover) {
         nookExpandedByHover = false;
@@ -244,6 +355,9 @@ export function createHoverZoneController(
       }
       disposed = true;
       cancelPendingDwell();
+      cancelLeaveCollapseInternal();
+      cancelCooldownInternal();
+      requireCenterExitBeforeHover = false;
       zone = 'outside';
       activeMonitor = null;
       seamlessBarRevealed = false;

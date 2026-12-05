@@ -71,6 +71,8 @@ export interface IpcClientOptions {
   readonly reconnectMultiplier?: number;
   readonly requestTimeoutMs?: number;
   readonly onFrameError?: (error: IpcValidationError, rawLine: string) => void;
+  readonly logger?: (message: string) => void;
+  readonly now?: () => number;
 }
 
 export interface NasuIpcClient extends IpcClientHandle {
@@ -100,13 +102,35 @@ export function isNasuIpcClient(handle: IpcClientHandle): handle is NasuIpcClien
   );
 }
 
+const IPC_LOG_THROTTLE_MS = 30_000;
+
 export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcClient {
   const transport = options.transport ?? createGjsUnixSocketTransport();
-  const socketPath = resolveRuntimeSocketPath(options.socketPath);
+  let socketPath = resolveRuntimeSocketPath(options.socketPath);
   const reconnectInitialMs = options.reconnectInitialMs ?? DEFAULT_RECONNECT_INITIAL_MS;
   const reconnectMaxMs = options.reconnectMaxMs ?? DEFAULT_RECONNECT_MAX_MS;
   const reconnectMultiplier = options.reconnectMultiplier ?? DEFAULT_RECONNECT_MULTIPLIER;
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const now = options.now ?? (() => Date.now());
+  const emitWarning =
+    options.logger ??
+    ((message: string) => {
+      console.warn('[nasuIsland]', message);
+    });
+
+  let lastLoggedKey = '';
+  let lastLoggedAtMs = -Infinity;
+
+  const logThrottledWarn = (category: string, detail: string): void => {
+    const key = `${category}:${detail}`;
+    const currentMs = now();
+    if (key === lastLoggedKey && currentMs - lastLoggedAtMs < IPC_LOG_THROTTLE_MS) {
+      return;
+    }
+    lastLoggedKey = key;
+    lastLoggedAtMs = currentMs;
+    emitWarning(`IPC ${category} (${socketPath}): ${detail}`);
+  };
 
   const framer = new NdjsonLineFramer();
   const channelRefCounts = new Map<StreamChannel, number>();
@@ -169,7 +193,9 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
     });
     try {
       activeConnection.write(encodeNdjsonLine(request));
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      logThrottledWarn('write-error', detail);
       // Transport errors are handled by connection close & reconnect loop.
     }
   };
@@ -280,7 +306,10 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
             }
             framer.push(chunk, {
               onMessage: handleDecodedMessage,
-              ...(options.onFrameError ? { onFrameError: options.onFrameError } : {}),
+              onFrameError(error, rawLine): void {
+                logThrottledWarn('frame-error', `${error.code}: ${error.message}`);
+                options.onFrameError?.(error, rawLine);
+              },
             });
           },
           onClose(reason?: string): void {
@@ -291,13 +320,18 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
             }
             handleConnectionDrop(reason);
           },
-          onError(_error: Error): void {
+          onError(error: Error): void {
+            logThrottledWarn('stream-error', error.message);
             if (!establishedConnection || activeConnection !== establishedConnection) {
               return;
             }
             establishedConnection.dispose();
           },
         });
+
+        if (connection.resolvedSocketPath && connection.resolvedSocketPath.trim().length > 0) {
+          socketPath = connection.resolvedSocketPath.trim();
+        }
 
         if (disposed) {
           connection.dispose();
@@ -313,10 +347,13 @@ export function createIpcClientHandle(options: IpcClientOptions = {}): NasuIpcCl
         establishedConnection = connection;
         activeConnection = connection;
         reconnectAttempt = 0;
+        lastLoggedKey = '';
         notifyConnection(true);
         replayChannelSubscriptions();
         return true;
-      } catch {
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        logThrottledWarn('connect-failed', detail);
         notifyConnection(false);
         scheduleReconnect();
         return false;

@@ -17,6 +17,7 @@ import {
 import { DEFAULT_SETTINGS_SNAPSHOT, SimpleIslandStateBus } from '../../src/contracts.js';
 import { LifecycleScope, type SignalTarget, type TimerDriver } from '../../src/core/lifecycle.js';
 import type { OsdWindowManagerLike } from '../../src/hud/index.js';
+import { EXTENSION_I18N_EN, EXTENSION_I18N_VI } from '../../src/i18n.js';
 import {
   ALL_GSETTINGS_SCHEMA_KEYS,
   createGnomeRuntimeBridge,
@@ -918,24 +919,37 @@ test('GNOME Shell 50 Runtime Bridge: 3x enable/disable cycles restore Main.osdWi
     app.start();
     await ipc.connect();
 
-    // 1. Multi-monitor chrome actors created with affectsStruts: false, trackFullscreen: true.
+    // 1. Multi-monitor chrome actors: seamless-full-width reserves 32px struts (affectsStruts: true).
     assert.equal(harness.chromeActors.size, 2);
     for (const [actor, chromeParams] of harness.chromeActors.entries()) {
-      assert.equal(chromeParams?.['affectsStruts'], false);
+      assert.equal(chromeParams?.['affectsStruts'], true);
       assert.equal(chromeParams?.['trackFullscreen'], true);
       assert.equal(actor.can_focus, false);
       assert.equal(actor.focusGrabCount, 0);
     }
 
-    // 2. Main.panel coordinated by top-bar-mode without destroying it, and slide-below offsets primary barY.
+    // 2. Main.panel and chrome affectsStruts coordinate across all 3 top-bar-mode values.
     assert.equal(harness.panel.visible, false);
     settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'slide-below');
     assert.equal(harness.panel.visible, true);
+    for (const [, chromeParams] of harness.chromeActors.entries()) {
+      assert.equal(chromeParams?.['affectsStruts'], false);
+    }
     const slideLayouts = app.coordinator.getMonitorLayouts();
     assert.equal(slideLayouts[0]?.barBounds.y, 32);
     assert.equal(slideLayouts[1]?.barBounds.y, 0);
+
+    settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'auto-hide');
+    assert.equal(harness.panel.visible, false);
+    for (const [, chromeParams] of harness.chromeActors.entries()) {
+      assert.equal(chromeParams?.['affectsStruts'], false);
+    }
+
     settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'seamless-full-width');
     assert.equal(harness.panel.visible, false);
+    for (const [, chromeParams] of harness.chromeActors.entries()) {
+      assert.equal(chromeParams?.['affectsStruts'], true);
+    }
     const seamlessLayouts = app.coordinator.getMonitorLayouts();
     assert.equal(seamlessLayouts[0]?.barBounds.y, 0);
     assert.equal(seamlessLayouts[1]?.barBounds.y, 0);
@@ -1239,4 +1253,372 @@ test('GNOME Shell 50.1 Meta.MonitorManager & Clutter-18 fallback: resolves conne
     ['DP-2', 'HDMI-1'],
   );
   fallbackBridge.dispose();
+});
+
+test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss, 450ms grace leave, 2-col ScrollView Nook, ease() animations, interactive widgets & live vi/en i18n', async () => {
+  const stageSignals = new FakeSignalEmitter();
+  const displaySignals = new FakeSignalEmitter();
+  const layoutSignals = new FakeSignalEmitter();
+  const workspaceSignals = new FakeSignalEmitter();
+  const chromeActors = new Map<RichUiActor, Record<string, boolean> | undefined>();
+  let overviewToggles = 0;
+  let quickSettingsToggles = 0;
+  let openPrefsCalls = 0;
+
+  class RichUiActor extends FakeStActor {
+    public label?: string;
+    public icon_name?: string;
+    public accessible_name?: string;
+    public hover = false;
+    public opacity = 255;
+    public scale_x = 1;
+    public scale_y = 1;
+    public translation_y = 0;
+    public pivot_point: unknown = null;
+    public clip_to_allocation = false;
+    public readonly easeCalls: Record<string, unknown>[] = [];
+    public transitionClears = 0;
+
+    public constructor(params?: Record<string, unknown>) {
+      super(params);
+      if (typeof params?.['label'] === 'string') {
+        this.label = params['label'];
+      }
+      if (typeof params?.['icon_name'] === 'string') {
+        this.icon_name = params['icon_name'];
+      }
+      if (typeof params?.['accessible_name'] === 'string') {
+        this.accessible_name = params['accessible_name'];
+      }
+    }
+
+    public set_child(child: GjsActorLike | null): void {
+      this.children.length = 0;
+      if (child) {
+        this.children.push(child as FakeStActor);
+      }
+    }
+
+    public ease(params: Record<string, unknown>): void {
+      this.easeCalls.push(params);
+      if (typeof params['opacity'] === 'number') {
+        this.opacity = params['opacity'];
+      }
+      if (typeof params['scale_x'] === 'number') {
+        this.scale_x = params['scale_x'];
+      }
+      if (typeof params['scale_y'] === 'number') {
+        this.scale_y = params['scale_y'];
+      }
+      if (typeof params['translation_y'] === 'number') {
+        this.translation_y = params['translation_y'];
+      }
+      const onComplete = params['onComplete'];
+      if (typeof onComplete === 'function') {
+        (onComplete as () => void)();
+      }
+    }
+
+    public remove_all_transitions(): void {
+      this.transitionClears += 1;
+    }
+  }
+
+  function walkActors(root: RichUiActor): RichUiActor[] {
+    const out: RichUiActor[] = [root];
+    for (const child of root.children) {
+      out.push(...walkActors(child as RichUiActor));
+    }
+    return out;
+  }
+
+  function findActorByClass(classFragment: string): RichUiActor | undefined {
+    for (const root of chromeActors.keys()) {
+      for (const node of walkActors(root)) {
+        if (node.style_class.includes(classFragment)) {
+          return node;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  const modules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: RichUiActor,
+      Label: RichUiActor,
+      Button: RichUiActor,
+      Icon: RichUiActor,
+      ScrollView: RichUiActor,
+      PolicyType: { NEVER: 2, AUTOMATIC: 1 },
+    },
+    Main: {
+      layoutManager: {
+        primaryIndex: 0,
+        panelBox: { visible: true, opacity: 255, reactive: true, height: 32 },
+        monitors: [
+          { index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+        ],
+        addChrome(actor: GjsActorLike, params?: Record<string, boolean>): void {
+          chromeActors.set(actor as RichUiActor, params);
+        },
+        removeChrome(actor: GjsActorLike): void {
+          chromeActors.delete(actor as RichUiActor);
+        },
+        connect: (sig, fn) => layoutSignals.connect(sig, fn),
+        disconnect: (id) => layoutSignals.disconnect(id),
+      },
+      panel: {
+        visible: true,
+        opacity: 255,
+        reactive: true,
+        height: 32,
+        statusArea: {
+          quickSettings: {
+            menu: {
+              toggle: () => {
+                quickSettingsToggles += 1;
+              },
+            },
+          },
+        },
+      },
+      overview: {
+        toggle: () => {
+          overviewToggles += 1;
+        },
+      },
+    },
+    Clutter: {
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 6 },
+      Orientation: { HORIZONTAL: 0, VERTICAL: 1 },
+      AnimationMode: { EASE_OUT_EXPO: 18, EASE_OUT_QUAD: 3, EASE_IN_QUAD: 2 },
+      ActorAlign: { FILL: 0, START: 1, CENTER: 2, END: 3 },
+      KEY_Escape: 0xff1b,
+      EVENT_STOP: true,
+      EVENT_PROPAGATE: false,
+    },
+    Graphene: {
+      Point: class {
+        public readonly x: number;
+        public readonly y: number;
+        public constructor(p?: { readonly x?: number; readonly y?: number }) {
+          this.x = p?.x ?? 0;
+          this.y = p?.y ?? 0;
+        }
+      },
+    },
+    global: {
+      stage: stageSignals,
+      display: {
+        get_monitor_name: () => 'eDP-1',
+        connect: (sig, fn) => displaySignals.connect(sig, fn),
+        disconnect: (id) => displaySignals.disconnect(id),
+      },
+      workspace_manager: {
+        get_active_workspace_index: () => 0,
+        connect: (sig, fn) => workspaceSignals.connect(sig, fn),
+        disconnect: (id) => workspaceSignals.disconnect(id),
+      },
+    },
+  };
+
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'vi');
+  const transport = new InMemoryDaemonTransport();
+  const ipc = createIpcClientHandle({ transport });
+  const bridge = createGnomeRuntimeBridge(modules);
+
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    ipc,
+    runtimeBridge: bridge,
+    openPreferences: () => {
+      openPrefsCalls += 1;
+    },
+    readCpuTemperatureC: () => 58,
+    autoConnectIpc: false,
+  });
+  app.start();
+  await ipc.connect();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // 1. Top Bar has symbolic Quick Settings, Settings button, Workspace pill, and Online dot (no raw 'Wi-Fi · BT' string).
+  const qsBtn = findActorByClass('nasu-qs-button');
+  const wsBtn = findActorByClass('nasu-workspace-pill');
+  const barSettingsBtn = findActorByClass('nasu-bar-icon-btn');
+  const daemonDot = findActorByClass('nasu-daemon-dot--online');
+  const pillBtn = findActorByClass('nasu-island-core');
+  assert.ok(qsBtn && wsBtn && barSettingsBtn && daemonDot && pillBtn);
+  assert.equal(daemonDot.accessible_name, 'Trực tuyến');
+
+  wsBtn.emit('clicked');
+  assert.equal(overviewToggles, 1);
+  qsBtn.emit('clicked');
+  assert.equal(quickSettingsToggles, 1);
+  barSettingsBtn.emit('clicked');
+  assert.equal(openPrefsCalls, 1);
+
+  // 2. Click center pill opens Nook with Clutter ease(), 2-column grid rows, St.ScrollView & Vietnamese labels.
+  pillBtn.emit('clicked');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.coordinator.nook.isOpen(), true);
+
+  const nookPanel = findActorByClass('nasu-nook-panel');
+  assert.ok(nookPanel);
+  assert.equal(nookPanel.clip_to_allocation, true);
+  assert.ok(nookPanel.easeCalls.length >= 1, 'Expected Nook entrance ease() animation');
+  const nookNodes = walkActors(nookPanel);
+  assert.ok(nookNodes.some((n) => n.style_class.includes('nasu-nook-scroll')));
+  assert.equal(
+    nookNodes.filter((n) => n.style_class.includes('nasu-nook-grid-row')).length,
+    3,
+    '6 default widgets must form exactly 3 two-column rows',
+  );
+  assert.ok(
+    nookNodes.some((n) => n.label === 'Phương tiện' || n.text === 'Phương tiện'),
+    'Vietnamese i18n must render tab/title in Vietnamese when language=vi',
+  );
+  assert.ok(
+    nookNodes.some((n) => n.text.includes('Trực tuyến')),
+    'Online daemon status pill must be localized in Vietnamese',
+  );
+  assert.ok(
+    nookNodes.some((n) => n.text.includes('58°C')),
+    'System Pulse card must render live CPU temperature',
+  );
+
+  // Live language switch vi -> en updates Nook labels immediately.
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'en');
+  const nookNodesEn = walkActors(nookPanel);
+  assert.ok(nookNodesEn.some((n) => n.label === 'Media' || n.text === 'Media'));
+  assert.ok(nookNodesEn.some((n) => n.text === 'Online'));
+
+  // 3. Click center pill again closes Nook + enforces 350ms hover cooldown (pointer still on pill does NOT bounce open).
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.hover.getSnapshot().centerDwellPending, false);
+  // Expire 350ms cooldown timer.
+  timerDriver.fireNextTimeout();
+
+  // 4. Open via hover dwell, leave pointer -> schedules 450ms grace timer, then collapses cleanly.
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  timerDriver.fireNextTimeout();
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  assert.equal(app.coordinator.hover.getSnapshot().nookExpandedByHover, true);
+
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [1800, 900] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.nook.isOpen(), true, 'Must wait 450ms grace delay before hover collapse');
+  timerDriver.fireNextTimeout();
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // 5. Close button (X) closes Nook immediately.
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  const closeBtn = findActorByClass('nasu-nook-close-btn');
+  assert.ok(closeBtn);
+  closeBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // 6. Wayland focus-window change closes Nook immediately.
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  displaySignals.emit('notify::focus-window');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // 6b. Wayland transparent dismiss backdrop closes Nook on outside button-press-event and cleans up.
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  const backdrop = findActorByClass('nasu-nook-backdrop');
+  assert.ok(backdrop, 'Transparent Wayland dismiss backdrop must be mounted while Nook is open');
+  backdrop.emit('button-press-event');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // 6c. Hover dwell immediately followed by center pill click pins Nook open (does not slam shut),
+  //     and subsequent pointer motion on center bar does not re-fire hover dwell while open.
+  timerDriver.fireNextTimeout(); // expire previous cooldown
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  timerDriver.fireNextTimeout();
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  assert.equal(app.coordinator.hover.getSnapshot().nookExpandedByHover, true);
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), true, 'Click immediately after hover dwell must pin Nook open');
+  assert.equal(app.coordinator.hover.getSnapshot().nookExpandedByHover, false);
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [962, 12] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.hover.getSnapshot().centerDwellPending, false);
+  // Second pill click closes pinned Nook immediately.
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+  // Even after the 350ms cooldown expires, nudging inside center zone MUST NOT bounce Nook open
+  // until the pointer leaves the center zone first.
+  timerDriver.fireNextTimeout();
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [961, 14] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(
+    app.coordinator.hover.getSnapshot().centerDwellPending,
+    false,
+    'Pointer staying in center after pill close must not re-open Nook via hover',
+  );
+  // Exiting center zone via top-bar notify::hover=false (Wayland client window swallowing stage
+  // MOTION) re-arms hover, and BUTTON_PRESS on top bar cancels in-flight dwell.
+  const topBarRoot = findActorByClass('nasu-top-bar');
+  assert.ok(topBarRoot, 'topBar root actor must exist');
+  topBarRoot.hover = false;
+  topBarRoot.emit('notify::hover');
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.hover.getSnapshot().centerDwellPending, true);
+  stageSignals.emit('captured-event', {
+    type: () => 6,
+    get_coords: () => [960, 16] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(
+    app.coordinator.hover.getSnapshot().centerDwellPending,
+    false,
+    'BUTTON_PRESS on top bar must cancel pending hover dwell before clicked fires',
+  );
+
+  // 7. Timer tab works out of the box even when 'timer' is not in nook-widgets GSettings.
+  app.coordinator.setNookMode('timer');
+  const timerReadout = findActorByClass('nasu-timer-readout');
+  assert.ok(timerReadout);
+  const startBtn = findActorByClass('nasu-chip-btn--primary');
+  assert.ok(startBtn);
+  startBtn.emit('clicked');
+  assert.equal(app.coordinator.activities.getActiveActivity()?.kind, 'timer');
+
+  // 8. Verify extension i18n catalog has every key defined in EXTENSION_I18N_VI/EN cleanly.
+  assert.deepEqual(Object.keys(EXTENSION_I18N_VI).sort(), Object.keys(EXTENSION_I18N_EN).sort());
+  assert.equal(EXTENSION_I18N_VI['Online'], 'Trực tuyến');
+  assert.equal(EXTENSION_I18N_VI['Offline'], 'Ngoại tuyến');
+  assert.equal(EXTENSION_I18N_VI['Nothing playing'], 'Chưa có nội dung phát');
+
+  // Clean dispose leaves 0 leaks & 0 display signals.
+  app.dispose();
+  assert.equal(app.scope.activeCount, 0);
+  assert.equal(displaySignals.activeSignalCount, 0);
+  assert.equal(stageSignals.activeSignalCount, 0);
+  assert.equal(chromeActors.size, 0);
 });

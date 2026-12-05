@@ -204,6 +204,8 @@ class MediaLyricsController {
   private readonly emitter = new StateEmitter<MediaLyricsState>();
 
   private state: MediaLyricsState;
+  private isOpenView = false;
+  private hasLoadedPlayers = false;
   private fftSubscription: Disposable | null = null;
   private mediaEventSub: Disposable | null = null;
   private fftEventSub: Disposable | null = null;
@@ -263,26 +265,47 @@ class MediaLyricsController {
   }
 
   public open(): void {
-    if (this.disposed || !this.includeFft || this.fftSubscription !== null) {
+    if (this.disposed) {
       return;
     }
-    this.fftSubscription = this.context.ipc.subscribeChannel('fft');
-    this.setState({ ...this.state, fftSubscribed: true });
+    this.isOpenView = true;
+    this.syncFftSubscription();
   }
 
   public close(): void {
-    if (this.fftSubscription === null) {
+    this.isOpenView = false;
+    this.syncFftSubscription();
+  }
+
+  private syncFftSubscription(): void {
+    if (!this.includeFft) {
       return;
     }
-    const sub = this.fftSubscription;
-    this.fftSubscription = null;
-    sub.dispose();
-    if (!this.disposed) {
-      this.setState({
-        ...this.state,
-        fftSubscribed: false,
-        fftBands: createZeroFftBands(),
-      });
+    const playbackStatus = this.state.activePlayer?.playbackStatus;
+    const shouldSubscribe =
+      !this.disposed &&
+      this.isOpenView &&
+      (!this.hasLoadedPlayers || playbackStatus === 'playing');
+
+    if (shouldSubscribe) {
+      if (this.fftSubscription === null) {
+        this.fftSubscription = this.context.ipc.subscribeChannel('fft');
+        this.setState({ ...this.state, fftSubscribed: true });
+      }
+      return;
+    }
+
+    if (this.fftSubscription !== null) {
+      const sub = this.fftSubscription;
+      this.fftSubscription = null;
+      sub.dispose();
+      if (!this.disposed) {
+        this.setState({
+          ...this.state,
+          fftSubscribed: false,
+          fftBands: createZeroFftBands(),
+        });
+      }
     }
   }
 
@@ -566,6 +589,7 @@ class MediaLyricsController {
         ? findActiveLyricsLineIndex(lyrics.syncedLines, activePlayer.positionMs)
         : -1;
 
+    this.hasLoadedPlayers = true;
     this.setState({
       ...this.state,
       players,
@@ -577,6 +601,7 @@ class MediaLyricsController {
       activeLyricIndex,
       progressRatio: computeProgressRatio(activePlayer),
     });
+    this.syncFftSubscription();
 
     if (trackChanged && nextTrackKey !== null) {
       void this.fetchLyricsForActiveTrack();
