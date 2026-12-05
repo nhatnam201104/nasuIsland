@@ -7,7 +7,7 @@
   border-radius: 12px;
   background-color: rgba(20, 22, 28, 0.58);
   border: 1px solid rgba(255, 255, 255, 0.20);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
   color: rgba(244, 246, 250, 0.96);
   font-size: 13px;
   font-weight: 500;
@@ -44,7 +44,7 @@
 .nasu-top-bar--liquid-glass {
   background-color: rgba(20, 22, 28, 0.56);
   border-color: rgba(255, 255, 255, 0.24);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
 }
 
 .nasu-top-bar--classic {
@@ -123,7 +123,7 @@
   border-radius: 0 0 14px 14px;
   padding: 4px 14px 5px 14px;
   min-height: 26px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30);
   color: rgba(248, 250, 252, 0.96);
 }
 
@@ -131,7 +131,7 @@
 .nasu-island-core--peeking {
   background-color: rgba(24, 28, 36, 0.78);
   border-color: rgba(255, 255, 255, 0.34);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36), inset 0 -1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
 }
 
 .nasu-island-core--idle {
@@ -170,12 +170,12 @@
 
 .nasu-island-core--danger {
   border-color: rgba(239, 68, 68, 0.62);
-  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.22), inset 0 -1px 0 rgba(239, 68, 68, 0.36);
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.22);
 }
 
 .nasu-island-core--amber {
   border-color: rgba(245, 158, 11, 0.56);
-  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.18), inset 0 -1px 0 rgba(245, 158, 11, 0.30);
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.18);
 }
 
 .nasu-island-core--inline-hud {
@@ -203,7 +203,7 @@
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 999px;
   padding: 2px 9px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
 }
 
 .nasu-activity-bubble--danger {
@@ -418,7 +418,7 @@
   border: 1px solid rgba(255, 255, 255, 0.26);
   border-top-width: 0;
   border-radius: 0 0 22px 22px;
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.46);
   padding: 0 14px 12px 14px;
   spacing: 10px;
   color: rgba(244, 246, 250, 0.96);
@@ -432,7 +432,7 @@
 .nasu-nook-panel--liquid-glass {
   background-color: rgba(20, 22, 28, 0.62);
   border-color: rgba(255, 255, 255, 0.26);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.46);
 }
 
 .nasu-nook-panel--classic {
@@ -1411,7 +1411,7 @@
   background-color: rgba(20, 22, 28, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.26);
   border-radius: 999px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
   padding: 6px 14px;
   spacing: 10px;
 }
@@ -1419,7 +1419,7 @@
 .nasu-hud-pill--liquid-glass {
   background-color: rgba(20, 22, 28, 0.60);
   border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.40);
 }
 
 .nasu-hud-pill--classic {

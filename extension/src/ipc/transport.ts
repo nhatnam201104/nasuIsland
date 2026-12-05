@@ -263,16 +263,28 @@ export function resolveRuntimeSocketPath(explicitPath?: string, glib?: GjsGLibFa
   if (explicitPath && explicitPath.trim().length > 0) {
     return explicitPath.trim();
   }
+  const glibEnvSocket = glib?.getenv?.('NASU_ISLAND_SOCKET') ?? undefined;
+  const glibRuntimeDir = glib?.getenv?.('XDG_RUNTIME_DIR') ?? undefined;
+  if (
+    glibEnvSocket &&
+    glibEnvSocket.trim().length > 0 &&
+    glibEnvSocket !== glibRuntimeDir
+  ) {
+    return glibEnvSocket.trim();
+  }
+  const maybeProcess = (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process;
+  const procEnvSocket = maybeProcess?.env?.['NASU_ISLAND_SOCKET'];
+  if (procEnvSocket && procEnvSocket.trim().length > 0) {
+    return procEnvSocket.trim();
+  }
   const userRuntimeDir = glib?.get_user_runtime_dir?.() ?? undefined;
   if (userRuntimeDir && userRuntimeDir.trim().length > 0) {
     return resolveDefaultSocketPath(userRuntimeDir);
   }
-  const glibRuntimeDir = glib?.getenv?.('XDG_RUNTIME_DIR') ?? undefined;
   if (glibRuntimeDir && glibRuntimeDir.trim().length > 0) {
     return resolveDefaultSocketPath(glibRuntimeDir);
   }
-  const maybeProcess = (globalThis as { process?: { env?: Record<string, string | undefined> } })
-    .process;
   return resolveDefaultSocketPath(maybeProcess?.env?.['XDG_RUNTIME_DIR']);
 }
 

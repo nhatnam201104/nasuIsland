@@ -3768,6 +3768,9 @@ export function createGjsShellSurfaceAdapter(
     },
 
     getTopPanelHeight(): number {
+      if (disposed) {
+        return 0;
+      }
       if (options.getTopPanelHeight) {
         const measured = options.getTopPanelHeight();
         return Number.isFinite(measured) && measured > 0 ? Math.round(measured) : 0;
@@ -3811,6 +3814,16 @@ export function createGjsShellSurfaceAdapter(
               trackFullscreen: true,
             });
             tree.affectsStruts = desiredStruts;
+          }
+          if (typeof tree.root.connect === 'function') {
+            const createdTree = tree;
+            const destroySigId = tree.root.connect('destroy', () => {
+              if (barTrees.get(connector) === createdTree) {
+                barTrees.delete(connector);
+                disposed = true;
+              }
+            });
+            tree.signals.push({ actor: tree.root, id: destroySigId });
           }
           barTrees.set(connector, tree);
         } else if (tree.affectsStruts !== desiredStruts) {
