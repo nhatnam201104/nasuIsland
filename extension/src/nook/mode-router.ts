@@ -15,6 +15,7 @@ export type ModeTransitionReason =
   | 'escape'
   | 'outside-click'
   | 'focus-change'
+  | 'fullscreen'
   | 'bus-sync'
   | 'programmatic'
   | 'dispose';

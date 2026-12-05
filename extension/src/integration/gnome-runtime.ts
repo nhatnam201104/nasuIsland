@@ -116,8 +116,15 @@ export interface GnomeBackendLike {
   get_monitor_manager?(): GnomeMonitorManagerLike | null;
 }
 
+export interface GnomeFocusWindowLike extends Partial<SignalTarget> {
+  is_fullscreen?(): boolean;
+  readonly fullscreen?: boolean;
+}
+
 export interface GnomeDisplayLike extends Partial<SignalTarget> {
   get_monitor_name?(index: number): string | null;
+  get_focus_window?(): GnomeFocusWindowLike | null;
+  readonly focus_window?: GnomeFocusWindowLike | null;
 }
 
 export interface GnomeGlobalLike {
@@ -229,6 +236,34 @@ function isSignalTarget(value: unknown): value is SignalTarget {
     typeof (value as Partial<SignalTarget>).connect === 'function' &&
     typeof (value as Partial<SignalTarget>).disconnect === 'function'
   );
+}
+
+function readFocusedWindow(display: GnomeDisplayLike | null | undefined): GnomeFocusWindowLike | null {
+  if (!display) {
+    return null;
+  }
+  try {
+    if (typeof display.get_focus_window === 'function') {
+      return display.get_focus_window() ?? null;
+    }
+    return display.focus_window ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isWindowFullscreen(win: GnomeFocusWindowLike | null | undefined): boolean {
+  if (!win) {
+    return false;
+  }
+  try {
+    if (typeof win.is_fullscreen === 'function') {
+      return win.is_fullscreen() === true;
+    }
+    return win.fullscreen === true;
+  } catch {
+    return false;
+  }
 }
 
 function pointInBounds(x: number, y: number, bounds: SeamlessBarSlotLayout | null): boolean {
@@ -698,6 +733,9 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     const keyEscape = modules.Clutter?.KEY_Escape ?? DEFAULT_KEY_ESCAPE;
 
     const { coordinator } = attachContext;
+    if (coordinator.isFullscreenHidden()) {
+      return propagate;
+    }
 
     if (eventType === motionType) {
       const coords = event.get_coords?.();
@@ -885,15 +923,43 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         bridgeScope.connectSignal(stage, 'captured-event', handleStageEvent);
       }
 
-      // 5. Auto-close Nook and refresh focused app label when Wayland window focus changes.
+      // 5. Auto-close Nook, track fullscreen auto-hide, and refresh focused app label when focus changes.
       const display = modules.global?.display;
+      let focusWindowScope: LifecycleScope | null = null;
+      const syncFocusedWindowFullscreen = (): boolean => {
+        if (focusWindowScope && !focusWindowScope.isDisposed) {
+          focusWindowScope.dispose();
+        }
+        focusWindowScope = null;
+        if (disposed || !bridgeScope || bridgeScope.isDisposed) {
+          return false;
+        }
+        const focusWin = readFocusedWindow(display);
+        if (focusWin && isSignalTarget(focusWin)) {
+          focusWindowScope = bridgeScope.createChild();
+          focusWindowScope.connectSignal(focusWin, 'notify::fullscreen', () => {
+            if (!disposed) {
+              context.coordinator.setFullscreenHidden(isWindowFullscreen(focusWin));
+            }
+          });
+        }
+        return context.coordinator.setFullscreenHidden(isWindowFullscreen(focusWin));
+      };
+      bridgeScope.onDispose(() => {
+        if (focusWindowScope && !focusWindowScope.isDisposed) {
+          focusWindowScope.dispose();
+        }
+        focusWindowScope = null;
+      });
+      syncFocusedWindowFullscreen();
       if (display && isSignalTarget(display)) {
         bridgeScope.connectSignal(display, 'notify::focus-window', () => {
           if (disposed) {
             return;
           }
+          const fullscreenChanged = syncFocusedWindowFullscreen();
           const closed = context.coordinator.handleFocusWindowChanged();
-          if (!closed) {
+          if (!fullscreenChanged && !closed) {
             context.coordinator.requestRender();
           }
         });

@@ -246,3 +246,105 @@ test('LiveActivitiesController: triggers Battery Full banner only once across co
   assert.equal(scope.activeCount, 0);
   assert.equal(timerDriver.timeouts.size, 0);
 });
+
+test('LiveActivitiesController: exposes secondary slot for compact bubble, expanded media Quick Peek, danger/amber tones, and Bluetooth L/R/Case pods', () => {
+  const timerDriver = new ManualTimerDriver();
+  const scope = new LifecycleScope(timerDriver);
+  const bus = new SimpleIslandStateBus(DEFAULT_SETTINGS_SNAPSHOT);
+  let clockMs = 10_000;
+
+  const activities = scope.track(
+    createLiveActivitiesController(bus, {
+      scope,
+      now: () => {
+        clockMs += 10;
+        return clockMs;
+      },
+    }),
+  );
+  activities.sync();
+
+  // Start Downloads (priority 50) + Timer (priority 60) -> active=timer (amber), secondary=downloads.
+  activities.handleDownloadsUpdate([
+    {
+      id: 'dl-archive',
+      fileName: 'nasu-release.tar.gz',
+      path: '/home/nhatnam/Downloads/nasu-release.tar.gz',
+      bytesReceived: 750,
+      bytesTotal: 1000,
+      status: 'active',
+      updatedAtMs: 10_000,
+    },
+  ]);
+  activities.setTimerActivity({
+    id: 'focus-25',
+    label: 'Focus',
+    remainingSec: 305,
+    totalSec: 1500,
+    running: true,
+  });
+
+  const timerAndDownload = activities.getSnapshot();
+  assert.equal(timerAndDownload.active?.kind, 'timer');
+  assert.equal(timerAndDownload.active?.rightWing.tone, 'amber');
+  assert.equal(timerAndDownload.active?.rightWing.label, '05:05');
+  assert.equal(timerAndDownload.secondary?.kind, 'downloads');
+  assert.equal(timerAndDownload.secondary?.rightWing.label, '75%');
+
+  // Media track change triggers expanded 2.5s Quick Peek (priority 70); Timer shifts to secondary compact bubble.
+  activities.handleMediaState({
+    playerId: 'chromium',
+    identity: 'Chromium',
+    playbackStatus: 'playing',
+    title: 'Glass Horizon',
+    artist: 'Nasu Ensemble',
+    album: 'Monochrome',
+    artUrl: 'file:///tmp/cover.png',
+    positionMs: 12_000,
+    durationMs: 180_000,
+    canControl: true,
+  });
+  const mediaAndTimer = activities.getSnapshot();
+  assert.equal(mediaAndTimer.active?.kind, 'media-peek');
+  assert.equal(mediaAndTimer.active?.presentation, 'expanded');
+  assert.equal(mediaAndTimer.secondary?.kind, 'timer');
+
+  // Bluetooth connection with L/R/Case pods (priority 80) stays expanded for 5s and exposes all 3 pods.
+  activities.handleBluetoothEvent({
+    address: '11:22:33:44:55:66',
+    name: 'AirPods Pro 2',
+    connected: true,
+    batteryPercent: 86,
+    leftBatteryPercent: 90,
+    rightBatteryPercent: 85,
+    caseBatteryPercent: 72,
+    icon: 'audio-headphones-symbolic',
+  });
+  const btSnap = activities.getSnapshot();
+  assert.equal(btSnap.active?.kind, 'bluetooth');
+  assert.equal(btSnap.active?.presentation, 'expanded');
+  assert.deepEqual(btSnap.active?.rightWing.batteryPods, [
+    { key: 'L', percent: 90 },
+    { key: 'R', percent: 85 },
+    { key: 'C', percent: 72 },
+  ]);
+  assert.equal(btSnap.secondary?.kind, 'media-peek');
+
+  // Low battery <= 20% (priority 100) sets danger tone (#ef4444) while keeping warning accent compatibility.
+  activities.handleBatteryState({
+    percentage: 14,
+    state: 'discharging',
+    lowSticky: false,
+  });
+  const lowBatSnap = activities.getSnapshot();
+  assert.equal(lowBatSnap.active?.kind, 'battery-low');
+  assert.equal(lowBatSnap.active?.leftWing.accent, 'warning');
+  assert.equal(lowBatSnap.active?.leftWing.tone, 'danger');
+  assert.equal(lowBatSnap.active?.rightWing.tone, 'danger');
+  assert.equal(lowBatSnap.active?.rightWing.label, '14%');
+  assert.equal(lowBatSnap.secondary?.kind, 'bluetooth');
+
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
+  assert.equal(timerDriver.timeouts.size, 0);
+});

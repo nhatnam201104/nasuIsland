@@ -23,6 +23,18 @@ export const LIVE_ACTIVITY_PRIORITIES = {
 export type LiveActivityKind = keyof typeof LIVE_ACTIVITY_PRIORITIES;
 export type LiveActivityPresentation = 'expanded' | 'compact';
 export type WingAccent = 'neutral' | 'warning';
+export type LiveActivityTone = 'neutral' | 'amber' | 'danger';
+
+export interface BluetoothBatteryPod {
+  readonly key: 'L' | 'R' | 'C';
+  readonly percent: number;
+}
+
+export interface BluetoothActivityInput extends BluetoothDevice {
+  readonly leftBatteryPercent?: number;
+  readonly rightBatteryPercent?: number;
+  readonly caseBatteryPercent?: number;
+}
 
 export interface ActivityWingContent {
   readonly icon: string;
@@ -30,7 +42,9 @@ export interface ActivityWingContent {
   readonly detail?: string;
   readonly artUrl?: string;
   readonly progress?: number;
+  readonly batteryPods?: readonly BluetoothBatteryPod[];
   readonly accent: WingAccent;
+  readonly tone?: LiveActivityTone;
 }
 
 export interface LiveActivityEntry {
@@ -62,12 +76,13 @@ export interface LiveActivityQueueOptions {
 
 export interface LiveActivityQueueSnapshot {
   readonly active: LiveActivityEntry | null;
+  readonly secondary?: LiveActivityEntry | null;
   readonly queue: readonly LiveActivityEntry[];
 }
 
 export interface LiveActivityQueue extends Disposable {
   onBatteryState(state: BatteryState): LiveActivityQueueSnapshot;
-  onBluetoothEvent(device: BluetoothDevice): LiveActivityQueueSnapshot;
+  onBluetoothEvent(device: BluetoothActivityInput): LiveActivityQueueSnapshot;
   onMediaState(media: MediaPlayerState): LiveActivityQueueSnapshot;
   onDownloadsUpdate(items: readonly DownloadItem[]): LiveActivityQueueSnapshot;
   setTimerActivity(timer: TimerActivityInput | null): LiveActivityQueueSnapshot;
@@ -150,6 +165,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
     const queue = getSortedQueue();
     return {
       active: queue[0] ?? null,
+      secondary: queue[1] ?? null,
       queue,
     };
   };
@@ -186,12 +202,14 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
             icon: 'battery-caution-symbolic',
             label: 'Low Battery',
             accent: 'warning',
+            tone: 'danger',
           },
           rightWing: {
             icon: 'battery-level-10-symbolic',
             label: `${percent}%`,
             progress: percent / 100,
             accent: 'warning',
+            tone: 'danger',
           },
           updatedAtMs: now(),
         });
@@ -232,7 +250,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
       return emitSnapshot();
     },
 
-    onBluetoothEvent(device: BluetoothDevice): LiveActivityQueueSnapshot {
+    onBluetoothEvent(device: BluetoothActivityInput): LiveActivityQueueSnapshot {
       if (disposed) {
         return buildSnapshot();
       }
@@ -242,8 +260,24 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
         return emitSnapshot();
       }
 
-      const batteryLabel =
-        device.batteryPercent !== undefined ? `${clampPercent(device.batteryPercent)}%` : 'Connected';
+      const batteryPods: BluetoothBatteryPod[] = [];
+      if (typeof device.leftBatteryPercent === 'number' && Number.isFinite(device.leftBatteryPercent)) {
+        batteryPods.push({ key: 'L', percent: clampPercent(device.leftBatteryPercent) });
+      }
+      if (typeof device.rightBatteryPercent === 'number' && Number.isFinite(device.rightBatteryPercent)) {
+        batteryPods.push({ key: 'R', percent: clampPercent(device.rightBatteryPercent) });
+      }
+      if (typeof device.caseBatteryPercent === 'number' && Number.isFinite(device.caseBatteryPercent)) {
+        batteryPods.push({ key: 'C', percent: clampPercent(device.caseBatteryPercent) });
+      }
+
+      const fallbackPodPercent =
+        batteryPods.length > 0
+          ? Math.round(batteryPods.reduce((acc, pod) => acc + pod.percent, 0) / batteryPods.length)
+          : undefined;
+      const effectivePercent =
+        device.batteryPercent !== undefined ? clampPercent(device.batteryPercent) : fallbackPodPercent;
+      const batteryLabel = effectivePercent !== undefined ? `${effectivePercent}%` : 'Connected';
       const entry: LiveActivityEntry = {
         id: `bluetooth:${device.address}`,
         kind: 'bluetooth',
@@ -255,14 +289,15 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
           label: device.name,
           detail: 'Connected',
           accent: 'neutral',
+          tone: 'neutral',
         },
         rightWing: {
           icon: 'battery-good-symbolic',
           label: batteryLabel,
-          ...(device.batteryPercent !== undefined
-            ? { progress: clampPercent(device.batteryPercent) / 100 }
-            : {}),
+          ...(effectivePercent !== undefined ? { progress: effectivePercent / 100 } : {}),
+          ...(batteryPods.length > 0 ? { batteryPods } : {}),
           accent: 'neutral',
+          tone: 'neutral',
         },
         updatedAtMs: now(),
       };
@@ -307,7 +342,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
         id: `media-peek:${media.playerId}`,
         kind: 'media-peek',
         priority: LIVE_ACTIVITY_PRIORITIES['media-peek'],
-        presentation: 'compact',
+        presentation: 'expanded',
         sticky: false,
         leftWing: {
           icon: 'audio-x-generic-symbolic',
@@ -315,6 +350,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
           detail: media.artist,
           ...(media.artUrl ? { artUrl: media.artUrl } : {}),
           accent: 'neutral',
+          tone: 'neutral',
         },
         rightWing: {
           icon: 'media-playback-start-symbolic',
@@ -323,6 +359,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
             ? { progress: Math.max(0, Math.min(1, media.positionMs / media.durationMs)) }
             : {}),
           accent: 'neutral',
+          tone: 'neutral',
         },
         updatedAtMs: now(),
       });
@@ -408,12 +445,14 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
           icon: 'alarm-symbolic',
           label: timer.label,
           accent: 'neutral',
+          tone: 'amber',
         },
         rightWing: {
           icon: 'document-open-recent-symbolic',
           label: formatTimerClock(timer.remainingSec),
           ...(progress !== undefined ? { progress } : {}),
           accent: 'neutral',
+          tone: 'amber',
         },
         updatedAtMs: now(),
       });

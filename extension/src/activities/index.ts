@@ -1,6 +1,5 @@
 import type {
   BatteryState,
-  BluetoothDevice,
   DownloadItem,
   IpcEvent,
   MediaPlayerState,
@@ -9,6 +8,7 @@ import type { IslandStateBus } from '../contracts.js';
 import type { Disposable, LifecycleScope } from '../core/lifecycle.js';
 import {
   createLiveActivityQueue,
+  type BluetoothActivityInput,
   type LiveActivityEntry,
   type LiveActivityKind,
   type LiveActivityQueue,
@@ -25,12 +25,15 @@ export {
   LOW_BATTERY_THRESHOLD_PERCENT,
   MEDIA_QUICK_PEEK_DURATION_MS,
   type ActivityWingContent,
+  type BluetoothActivityInput,
+  type BluetoothBatteryPod,
   type LiveActivityEntry,
   type LiveActivityKind,
   type LiveActivityPresentation,
   type LiveActivityQueue,
   type LiveActivityQueueOptions,
   type LiveActivityQueueSnapshot,
+  type LiveActivityTone,
   type TimerActivityInput,
   type WingAccent,
 } from './queue.js';
@@ -50,7 +53,7 @@ export interface LiveActivitiesController extends Disposable {
   getSnapshot(): LiveActivitiesSnapshot;
   handleIpcEvent(event: IpcEvent): void;
   handleBatteryState(state: BatteryState): void;
-  handleBluetoothEvent(device: BluetoothDevice): void;
+  handleBluetoothEvent(device: BluetoothActivityInput): void;
   handleMediaState(media: MediaPlayerState): void;
   handleDownloadsUpdate(items: readonly DownloadItem[]): void;
   setTimerActivity(timer: TimerActivityInput | null): void;
@@ -69,12 +72,13 @@ export function createLiveActivitiesController(
 
   const buildSnapshot = (): LiveActivitiesSnapshot => {
     if (!enabled) {
-      return { enabled: false, active: null, queue: [] };
+      return { enabled: false, active: null, secondary: null, queue: [] };
     }
     const base = queue.getSnapshot();
     return {
       enabled: true,
       active: base.active,
+      secondary: base.secondary ?? null,
       queue: base.queue,
     };
   };
@@ -174,7 +178,7 @@ export function createLiveActivitiesController(
       }
     },
 
-    handleBluetoothEvent(device: BluetoothDevice): void {
+    handleBluetoothEvent(device: BluetoothActivityInput): void {
       if (!disposed) {
         queue.onBluetoothEvent(device);
       }

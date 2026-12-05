@@ -1,5 +1,9 @@
-import type { LiveActivitiesSnapshot } from '../activities/index.js';
-import type { IslandMode } from '../contracts.js';
+import type {
+  LiveActivitiesSnapshot,
+  LiveActivityEntry,
+  LiveActivityTone,
+} from '../activities/index.js';
+import type { IslandMode, SurfaceMaterial } from '../contracts.js';
 import type { Disposable } from '../core/lifecycle.js';
 import type { HudControllerSnapshot } from '../hud/index.js';
 import type { NookControllerSnapshot, OpenNookMode } from '../nook/index.js';
@@ -28,6 +32,7 @@ export interface ShellRenderState {
   readonly activities: LiveActivitiesSnapshot;
   readonly hud: HudControllerSnapshot;
   readonly ipcConnected: boolean;
+  readonly fullscreenHidden?: boolean;
 }
 
 export interface ShellSurfaceAdapter extends Disposable {
@@ -405,6 +410,10 @@ export function resolveCompactNookColumnIds(enabledWidgetIds: readonly string[])
 interface MountedBarTree {
   readonly root: GjsActorLike;
   affectsStruts: boolean;
+  material: SurfaceMaterial;
+  isPeeking: boolean;
+  bubbleVisible: boolean;
+  wasHiddenByFullscreen: boolean;
   readonly signals: TrackedActorSignal[];
   readonly dynamicSignals: TrackedActorSignal[];
   readonly leftBox?: GjsActorLike;
@@ -414,8 +423,12 @@ interface MountedBarTree {
   readonly workspaceDotsBox?: GjsActorLike;
   readonly workspaceLabel?: GjsActorLike;
   readonly activeAppLabel?: GjsActorLike;
+  readonly notchEarLeft?: GjsActorLike;
+  readonly notchEarRight?: GjsActorLike;
   readonly islandCore?: GjsActorLike;
   readonly islandInner?: GjsActorLike;
+  readonly activityBubble?: GjsActorLike;
+  readonly activityBubbleInner?: GjsActorLike;
   readonly inputSourceLabel?: GjsActorLike;
   readonly clockLabel?: GjsActorLike;
   readonly btIcon?: GjsActorLike;
@@ -430,6 +443,9 @@ interface MountedBarTree {
 
 interface MountedNookTree {
   readonly backdrop?: GjsActorLike;
+  readonly earLeft?: GjsActorLike;
+  readonly earRight?: GjsActorLike;
+  earMaterial: SurfaceMaterial;
   readonly root: GjsActorLike;
   readonly topRim?: GjsActorLike;
   readonly tabsRow: GjsActorLike;
@@ -644,6 +660,7 @@ export function createGjsShellSurfaceAdapter(
   const canBuildRichTree = typeof modules.St.Label === 'function';
   const horizontalOrientation = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
   const verticalOrientation = modules.Clutter?.Orientation?.VERTICAL ?? 1;
+  const alignStart = modules.Clutter?.ActorAlign?.START;
   const alignEnd = modules.Clutter?.ActorAlign?.END;
   const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
 
@@ -652,6 +669,7 @@ export function createGjsShellSurfaceAdapter(
   let nookIsVisiblyOpen = false;
   let nookAnimToken = 0;
   let hudActor: GjsActorLike | null = null;
+  const hudSignals: TrackedActorSignal[] = [];
   let hudWasVisible = false;
   let lastNookBounds: SeamlessBarSlotLayout | null = null;
   let disposed = false;
@@ -694,8 +712,8 @@ export function createGjsShellSurfaceAdapter(
     }
     try {
       const effect = new BlurCtor({
-        brightness: 0.88,
-        radius: 26,
+        brightness: 0.94,
+        radius: 32,
         mode: modules.Shell?.BlurMode?.BACKGROUND ?? 1,
       });
       actor.add_effect_with_name(LIQUID_GLASS_BLUR_EFFECT_NAME, effect);
@@ -752,6 +770,12 @@ export function createGjsShellSurfaceAdapter(
     nookTree = null;
     disconnectSignals(current.bodySignals);
     disconnectSignals(current.staticSignals);
+    if (current.earLeft) {
+      safeRemoveChromeAndDestroy(current.earLeft);
+    }
+    if (current.earRight) {
+      safeRemoveChromeAndDestroy(current.earRight);
+    }
     if (current.backdrop) {
       safeRemoveChromeAndDestroy(current.backdrop);
     }
@@ -769,6 +793,12 @@ export function createGjsShellSurfaceAdapter(
       nookTree.backdrop.reactive = false;
       nookTree.backdrop.visible = false;
     }
+    if (nookTree.earLeft) {
+      nookTree.earLeft.visible = false;
+    }
+    if (nookTree.earRight) {
+      nookTree.earRight.visible = false;
+    }
     const root = nookTree.root;
     const easeFn = root.ease;
     if (!nookIsVisiblyOpen || typeof easeFn !== 'function') {
@@ -783,10 +813,10 @@ export function createGjsShellSurfaceAdapter(
       applyPivot(root, 0.5, 0);
       easeFn.call(root, {
         opacity: 0,
-        scale_x: 0.95,
-        scale_y: 0.9,
+        scale_x: 0.92,
+        scale_y: 0.8,
         translation_y: -8,
-        duration: 160,
+        duration: 200,
         mode: modules.Clutter?.AnimationMode?.EASE_IN_QUAD ?? DEFAULT_EASE_IN_QUAD,
         onComplete: () => {
           if (!disposed && closeToken === nookAnimToken) {
@@ -804,6 +834,7 @@ export function createGjsShellSurfaceAdapter(
 
   const destroyHudActor = (): void => {
     hudWasVisible = false;
+    disconnectSignals(hudSignals);
     if (!hudActor) {
       return;
     }
@@ -812,26 +843,110 @@ export function createGjsShellSurfaceAdapter(
     safeRemoveChromeAndDestroy(current);
   };
 
+  const createConcaveEarCanvas = (
+    side: 'left' | 'right',
+    radiusPx: number,
+    styleClass: string,
+    getMaterial: () => SurfaceMaterial,
+    signals: TrackedActorSignal[],
+  ): GjsActorLike | undefined => {
+    const DrawingAreaCtor = modules.St.DrawingArea;
+    if (!DrawingAreaCtor) {
+      return undefined;
+    }
+    const area = new DrawingAreaCtor({
+      style_class: `${styleClass} ${styleClass}--${side}`,
+      reactive: false,
+      can_focus: false,
+      ...(alignStart !== undefined ? { y_align: alignStart } : {}),
+    });
+    safeSetSize(area, radiusPx, radiusPx);
+    if (typeof area.connect === 'function') {
+      const sigId = area.connect('repaint', (selfArg: unknown) => {
+        const target = (selfArg ?? area) as GjsActorLike;
+        try {
+          const size = target.get_surface_size?.();
+          const w = size?.[0] ?? radiusPx;
+          const h = size?.[1] ?? radiusPx;
+          if (w < 2 || h < 2) {
+            return;
+          }
+          const cr = target.get_context?.();
+          if (!cr) {
+            return;
+          }
+          const r = Math.min(w, h);
+          const isClassic = getMaterial() === 'classic';
+          cr.newPath?.();
+          if (side === 'left') {
+            cr.moveTo(w, 0);
+            cr.lineTo(0, 0);
+            cr.arc(0, r, r, -Math.PI / 2, 0);
+            cr.closePath?.();
+          } else {
+            cr.moveTo(0, 0);
+            cr.lineTo(0, r);
+            cr.arc(r, r, r, Math.PI, Math.PI * 1.5);
+            cr.closePath?.();
+          }
+          if (isClassic) {
+            cr.setSourceRGBA(11 / 255, 12 / 255, 16 / 255, 0.96);
+          } else {
+            cr.setSourceRGBA(20 / 255, 22 / 255, 28 / 255, 0.62);
+          }
+          cr.fill();
+
+          cr.newPath?.();
+          cr.setLineWidth(1);
+          if (isClassic) {
+            cr.setSourceRGBA(1, 1, 1, 0.12);
+          } else {
+            cr.setSourceRGBA(1, 1, 1, 0.24);
+          }
+          if (side === 'left') {
+            cr.arc(0, r, Math.max(1, r - 0.5), -Math.PI / 2, 0);
+          } else {
+            cr.arc(r, r, Math.max(1, r - 0.5), Math.PI, Math.PI * 1.5);
+          }
+          cr.stroke();
+          cr.$dispose?.();
+        } catch {
+          // Safe fallback on headless mocks.
+        }
+      });
+      signals.push({ actor: area, id: sigId });
+      area.queue_repaint?.();
+    }
+    return area;
+  };
+
   const createMiniProgressRing = (
     fraction: number,
-    warning: boolean,
+    tone: LiveActivityTone,
     signals: TrackedActorSignal[],
+    sizePx: number = 16,
   ): GjsActorLike => {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
+    const toneClass =
+      tone === 'danger'
+        ? 'nasu-pill-ring nasu-pill-ring--danger'
+        : tone === 'amber'
+          ? 'nasu-pill-ring nasu-pill-ring--amber nasu-pill-ring--warning'
+          : 'nasu-pill-ring';
     const DrawingAreaCtor = modules.St.DrawingArea;
     if (DrawingAreaCtor) {
       const area = new DrawingAreaCtor({
-        style_class: 'nasu-pill-ring',
+        style_class: toneClass,
         can_focus: false,
       });
-      safeSetSize(area, 16, 16);
+      safeSetSize(area, sizePx, sizePx);
       if (typeof area.connect === 'function') {
         const sigId = area.connect('repaint', (selfArg: unknown) => {
           const target = (selfArg ?? area) as GjsActorLike;
           try {
             const size = target.get_surface_size?.();
-            const w = size?.[0] ?? 16;
-            const h = size?.[1] ?? 16;
+            const w = size?.[0] ?? sizePx;
+            const h = size?.[1] ?? sizePx;
             if (w < 2 || h < 2) {
               return;
             }
@@ -842,7 +957,7 @@ export function createGjsShellSurfaceAdapter(
             const cx = w / 2;
             const cy = h / 2;
             const radius = Math.max(2, Math.min(w, h) / 2 - 2);
-            cr.setLineWidth(2.2);
+            cr.setLineWidth(sizePx <= 14 ? 1.8 : 2.2);
             cr.setSourceRGBA(1, 1, 1, 0.16);
             cr.arc(cx, cy, radius, 0, Math.PI * 2);
             cr.stroke();
@@ -850,10 +965,12 @@ export function createGjsShellSurfaceAdapter(
             if (clamped > 0.005) {
               const start = -Math.PI / 2;
               const end = start + Math.PI * 2 * clamped;
-              if (warning) {
-                cr.setSourceRGBA(0.96, 0.62, 0.04, 0.96);
+              if (tone === 'danger') {
+                cr.setSourceRGBA(239 / 255, 68 / 255, 68 / 255, 0.98);
+              } else if (tone === 'amber') {
+                cr.setSourceRGBA(245 / 255, 158 / 255, 11 / 255, 0.98);
               } else {
-                cr.setSourceRGBA(0.96, 0.96, 0.97, 0.95);
+                cr.setSourceRGBA(0.96, 0.96, 0.97, 0.96);
               }
               cr.arc(cx, cy, radius, start, end);
               cr.stroke();
@@ -870,10 +987,10 @@ export function createGjsShellSurfaceAdapter(
     }
 
     const fallback = new modules.St.BoxLayout({
-      style_class: warning ? 'nasu-pill-ring nasu-pill-ring--warning' : 'nasu-pill-ring',
+      style_class: toneClass,
       can_focus: false,
     });
-    safeSetSize(fallback, 14, 14);
+    safeSetSize(fallback, Math.max(12, sizePx - 2), Math.max(12, sizePx - 2));
     return fallback;
   };
 
@@ -955,15 +1072,116 @@ export function createGjsShellSurfaceAdapter(
     return pillsBox;
   };
 
-  const buildBrightnessCometBar = (level: number, trackWidth: number): GjsActorLike => {
+  const buildBrightnessCometBar = (
+    level: number,
+    trackWidth: number,
+    precision: 'coarse' | 'fine',
+    signals: TrackedActorSignal[],
+  ): GjsActorLike => {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(level) ? level : 0));
     const track = new modules.St.BoxLayout({
-      style_class: 'nasu-hud-brightness-track',
+      style_class: 'nasu-hud-brightness-track nasu-hud-brightness-comet-track',
       orientation: horizontalOrientation,
       can_focus: false,
       ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
     });
-    safeSetSize(track, trackWidth, 6);
+
+    const DrawingAreaCtor = modules.St.DrawingArea;
+    if (DrawingAreaCtor) {
+      safeSetSize(track, trackWidth, 14);
+      const canvas = new DrawingAreaCtor({
+        style_class: 'nasu-hud-brightness-comet nasu-hud-brightness-fill nasu-hud-brightness-head',
+        can_focus: false,
+      });
+      safeSetSize(canvas, trackWidth, 14);
+      if (typeof canvas.connect === 'function') {
+        const sigId = canvas.connect('repaint', (selfArg: unknown) => {
+          const target = (selfArg ?? canvas) as GjsActorLike;
+          try {
+            const size = target.get_surface_size?.();
+            const w = size?.[0] ?? trackWidth;
+            const h = size?.[1] ?? 14;
+            if (w < 2 || h < 2) {
+              return;
+            }
+            const cr = target.get_context?.();
+            if (!cr) {
+              return;
+            }
+            const cy = h / 2;
+            const padX = 5;
+            const usableW = Math.max(4, w - padX * 2);
+
+            // Base dark groove (slender monochrome capsule track)
+            cr.setLineCap?.(1);
+            cr.setLineWidth(4);
+            cr.setSourceRGBA(1, 1, 1, 0.14);
+            cr.moveTo(padX, cy);
+            cr.lineTo(padX + usableW, cy);
+            cr.stroke();
+
+            // Subtle fine-step tick notches when adjusting at 1/64 precision
+            if (precision === 'fine') {
+              cr.setLineWidth(1);
+              cr.setSourceRGBA(1, 1, 1, 0.22);
+              for (let step = 1; step < 16; step += 1) {
+                const tickX = padX + (usableW * step) / 16;
+                cr.moveTo(tickX, cy - 1.5);
+                cr.lineTo(tickX, cy + 1.5);
+                cr.stroke();
+              }
+            }
+
+            // Tapered monochrome comet tail -> radiant white head (zero circular slider knob)
+            const fillLen = usableW * clamped;
+            if (fillLen >= 1.5) {
+              const steps = 14;
+              for (let i = 0; i < steps; i += 1) {
+                const t0 = i / steps;
+                const t1 = (i + 1) / steps;
+                const x0 = padX + fillLen * t0;
+                const x1 = padX + fillLen * t1;
+                const widthPx = 1.4 + t1 * 2.8;
+                const alpha = 0.08 + 0.88 * (t1 * t1);
+                cr.setLineCap?.(1);
+                cr.setLineWidth(widthPx);
+                cr.setSourceRGBA(0.96, 0.97, 0.99, alpha);
+                cr.moveTo(x0, cy);
+                cr.lineTo(x1, cy);
+                cr.stroke();
+              }
+
+              const headX = padX + fillLen;
+              // Soft multi-ring neutral comet glow bloom (no bordered knob)
+              cr.newPath?.();
+              cr.setSourceRGBA(1, 1, 1, 0.12);
+              cr.arc(headX, cy, Math.min(6.2, h / 2 - 0.5), 0, Math.PI * 2);
+              cr.fill();
+
+              cr.newPath?.();
+              cr.setSourceRGBA(1, 1, 1, 0.28);
+              cr.arc(headX, cy, 3.8, 0, Math.PI * 2);
+              cr.fill();
+
+              cr.newPath?.();
+              cr.setSourceRGBA(1, 1, 1, 0.98);
+              cr.arc(headX, cy, 2.1, 0, Math.PI * 2);
+              cr.fill();
+            }
+
+            cr.$dispose?.();
+          } catch {
+            // Safe fallback on headless mocks.
+          }
+        });
+        signals.push({ actor: canvas, id: sigId });
+        canvas.queue_repaint?.();
+      }
+      track.add_child?.(canvas);
+      return track;
+    }
+
+    safeSetSize(track, trackWidth, 4);
     const fillWidth = Math.round(trackWidth * clamped);
     if (fillWidth >= 2) {
       const tailWidth = Math.max(0, fillWidth - 6);
@@ -972,14 +1190,14 @@ export function createGjsShellSurfaceAdapter(
           style_class: 'nasu-hud-brightness-fill',
           can_focus: false,
         });
-        safeSetSize(fill, tailWidth, 6);
+        safeSetSize(fill, tailWidth, 3);
         track.add_child?.(fill);
       }
       const head = new modules.St.BoxLayout({
         style_class: 'nasu-hud-brightness-head',
         can_focus: false,
       });
-      safeSetSize(head, Math.min(8, fillWidth), 6);
+      safeSetSize(head, Math.min(8, fillWidth), 4);
       track.add_child?.(head);
     }
     return track;
@@ -1017,7 +1235,16 @@ export function createGjsShellSurfaceAdapter(
 
     const LabelCtor = modules.St.Label;
     if (!canBuildRichTree || !LabelCtor) {
-      return { root, affectsStruts: desiredStruts, signals, dynamicSignals };
+      return {
+        root,
+        affectsStruts: desiredStruts,
+        material: layout.material,
+        isPeeking: false,
+        bubbleVisible: false,
+        wasHiddenByFullscreen: false,
+        signals,
+        dynamicSignals,
+      };
     }
 
     const ButtonCtor = modules.St.Button;
@@ -1086,14 +1313,38 @@ export function createGjsShellSurfaceAdapter(
     leftBox.add_child?.(workspacePill);
     leftBox.add_child?.(activeAppLabel);
 
-    // Center cluster: Dynamic Island Pill button (true screen-center)
+    // Center cluster: Top-attached concave notch silhouette + detached secondary compact bubble
     const centerBox = new modules.St.BoxLayout({
       style_class: 'nasu-top-bar-center',
       orientation: horizontalOrientation,
       x_expand: true,
       can_focus: false,
-      ...(alignCenter !== undefined ? { x_align: alignCenter, y_align: alignCenter } : {}),
+      ...(alignCenter !== undefined ? { x_align: alignCenter } : {}),
+      ...(alignStart !== undefined ? { y_align: alignStart } : {}),
     });
+
+    const notchGroup = new modules.St.BoxLayout({
+      style_class: 'nasu-notch-group',
+      orientation: horizontalOrientation,
+      can_focus: false,
+      ...(alignStart !== undefined ? { y_align: alignStart } : {}),
+    });
+
+    let barMaterial: SurfaceMaterial = layout.material;
+    const notchEarLeft = createConcaveEarCanvas(
+      'left',
+      10,
+      'nasu-notch-ear',
+      () => barMaterial,
+      signals,
+    );
+    const notchEarRight = createConcaveEarCanvas(
+      'right',
+      10,
+      'nasu-notch-ear',
+      () => barMaterial,
+      signals,
+    );
 
     const islandInner = new modules.St.BoxLayout({
       style_class: 'nasu-island-core-inner',
@@ -1109,6 +1360,8 @@ export function createGjsShellSurfaceAdapter(
         reactive: true,
         track_hover: true,
         can_focus: false,
+        accessible_name: 'nasuIsland',
+        ...(alignStart !== undefined ? { y_align: alignStart } : {}),
       });
       setBinChild(islandCore, islandInner);
       if (typeof islandCore.connect === 'function' && options.onToggleNookFromPill) {
@@ -1158,7 +1411,32 @@ export function createGjsShellSurfaceAdapter(
       islandCore = islandInner;
       islandCore.style_class = 'nasu-island-core';
     }
-    centerBox.add_child?.(islandCore);
+
+    if (notchEarLeft) {
+      notchGroup.add_child?.(notchEarLeft);
+    }
+    notchGroup.add_child?.(islandCore);
+    if (notchEarRight) {
+      notchGroup.add_child?.(notchEarRight);
+    }
+    centerBox.add_child?.(notchGroup);
+
+    const activityBubbleInner = new modules.St.BoxLayout({
+      style_class: 'nasu-activity-bubble-inner',
+      orientation: horizontalOrientation,
+      can_focus: false,
+      ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+    });
+    const activityBubble = new modules.St.BoxLayout({
+      style_class: 'nasu-activity-bubble',
+      orientation: horizontalOrientation,
+      reactive: false,
+      can_focus: false,
+      ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+    });
+    activityBubble.add_child?.(activityBubbleInner);
+    activityBubble.visible = false;
+    centerBox.add_child?.(activityBubble);
 
     // Right cluster: Input source (vi/en) + Quick Settings icons + clock + daemon dot + Settings gear button
     const rightBox = new modules.St.BoxLayout({
@@ -1304,9 +1582,18 @@ export function createGjsShellSurfaceAdapter(
     root.add_child?.(centerBox);
     root.add_child?.(rightBox);
 
-    return {
+    const mountedTree: MountedBarTree = {
       root,
       affectsStruts: desiredStruts,
+      get material(): SurfaceMaterial {
+        return barMaterial;
+      },
+      set material(next: SurfaceMaterial) {
+        barMaterial = next;
+      },
+      isPeeking: false,
+      bubbleVisible: false,
+      wasHiddenByFullscreen: false,
       signals,
       dynamicSignals,
       leftBox,
@@ -1316,8 +1603,12 @@ export function createGjsShellSurfaceAdapter(
       workspaceDotsBox,
       workspaceLabel,
       activeAppLabel,
+      ...(notchEarLeft ? { notchEarLeft } : {}),
+      ...(notchEarRight ? { notchEarRight } : {}),
       islandCore,
       islandInner,
+      activityBubble,
+      activityBubbleInner,
       inputSourceLabel,
       clockLabel,
       ...(btIcon ? { btIcon } : {}),
@@ -1329,6 +1620,7 @@ export function createGjsShellSurfaceAdapter(
       ...(quickSettingsButton ? { quickSettingsButton } : {}),
       ...(settingsButton ? { settingsButton } : {}),
     };
+    return mountedTree;
   };
 
   const updateBarTreeContent = (
@@ -1423,12 +1715,74 @@ export function createGjsShellSurfaceAdapter(
 
     disconnectSignals(tree.dynamicSignals);
     tree.islandInner.remove_all_children?.();
+    if (tree.activityBubbleInner) {
+      tree.activityBubbleInner.remove_all_children?.();
+    }
 
-    // 2. Inline HUD mode inside center Dynamic Island pill (WP-5)
+    const hideActivityBubble = (): void => {
+      if (tree.activityBubble) {
+        tree.activityBubble.visible = false;
+        tree.bubbleVisible = false;
+      }
+    };
+
+    const resolveTone = (
+      entry: LiveActivityEntry,
+      wing: LiveActivityEntry['leftWing'] | LiveActivityEntry['rightWing'],
+    ): LiveActivityTone => {
+      if (wing.tone) {
+        return wing.tone;
+      }
+      if (entry.kind === 'battery-low') {
+        return 'danger';
+      }
+      if (entry.kind === 'timer') {
+        return 'amber';
+      }
+      return wing.accent === 'warning' ? 'amber' : 'neutral';
+    };
+
+    const toneClassName = (tone: LiveActivityTone): string => {
+      if (tone === 'danger') {
+        return 'nasu-activity--danger nasu-activity--warning';
+      }
+      if (tone === 'amber') {
+        return 'nasu-activity--amber nasu-activity--warning';
+      }
+      return '';
+    };
+
+    // Hover-peek 120ms elastic response on the notch core before Nook opens
+    const shouldPeek = state.hover.peeking === true && !state.nook.router.isOpen;
+    if (tree.isPeeking !== shouldPeek) {
+      tree.isPeeking = shouldPeek;
+      if (typeof tree.islandCore.ease === 'function') {
+        try {
+          tree.islandCore.remove_all_transitions?.();
+          applyPivot(tree.islandCore, 0.5, 0);
+          tree.islandCore.ease({
+            scale_x: shouldPeek ? 1.06 : 1,
+            scale_y: shouldPeek ? 1.12 : 1,
+            translation_y: shouldPeek ? 2 : 0,
+            duration: shouldPeek ? 110 : 140,
+            mode:
+              modules.Clutter?.AnimationMode?.EASE_OUT_BACK ??
+              modules.Clutter?.AnimationMode?.EASE_OUT_QUAD ??
+              DEFAULT_EASE_OUT_BACK,
+          });
+        } catch {
+          // Safe fallback on headless mocks.
+        }
+      }
+    }
+    const peekClass = shouldPeek ? ' nasu-island-core--peeking' : '';
+
+    // 2. Inline HUD mode inside center Dynamic Island notch (WP-5)
     const activeHud =
       state.hud.visible && state.hud.style === 'inline' ? state.hud.active : null;
     if (activeHud) {
-      tree.islandCore.style_class = 'nasu-island-core nasu-island-core--inline-hud';
+      hideActivityBubble();
+      tree.islandCore.style_class = `nasu-island-core nasu-island-core--inline-hud${peekClass}`;
       if (activeHud.kind === 'volume') {
         if (IconCtor) {
           tree.islandInner.add_child?.(
@@ -1462,7 +1816,9 @@ export function createGjsShellSurfaceAdapter(
             }),
           );
         }
-        tree.islandInner.add_child?.(buildBrightnessCometBar(activeHud.level, 88));
+        tree.islandInner.add_child?.(
+          buildBrightnessCometBar(activeHud.level, 88, activeHud.precision, tree.dynamicSignals),
+        );
         if (activeHud.precision === 'fine') {
           tree.islandInner.add_child?.(
             new LabelCtor({
@@ -1481,138 +1837,327 @@ export function createGjsShellSurfaceAdapter(
       return;
     }
 
-    // 3. Live Activities inside center Dynamic Island pill (WP-4)
+    const mediaView = options.widgetProvider?.getMediaView?.() ?? null;
+    const isMediaPlaying =
+      Boolean(mediaView && mediaView.hasTrack && mediaView.playbackStatus === 'playing');
+
+    const renderDetachedCompactBubble = (
+      secondary: LiveActivityEntry | null,
+      showMediaFallback: boolean,
+    ): void => {
+      if (!tree.activityBubble || !tree.activityBubbleInner) {
+        return;
+      }
+      if (!secondary && !showMediaFallback) {
+        hideActivityBubble();
+        return;
+      }
+
+      const wasVisible = tree.bubbleVisible;
+      const bubbleClasses = ['nasu-activity-bubble'];
+
+      if (secondary) {
+        const rightTone = resolveTone(secondary, secondary.rightWing);
+        bubbleClasses.push(`nasu-activity-bubble--${secondary.kind}`);
+        if (rightTone === 'danger') {
+          bubbleClasses.push('nasu-activity-bubble--danger');
+        } else if (rightTone === 'amber') {
+          bubbleClasses.push('nasu-activity-bubble--amber');
+        }
+
+        if (secondary.kind === 'media-peek') {
+          tree.activityBubbleInner.add_child?.(
+            createMiniAlbumArt(secondary.leftWing.artUrl ?? mediaView?.artUrl),
+          );
+          tree.activityBubbleInner.add_child?.(createPillEqualizer(mediaView?.fftBands ?? []));
+        } else if (secondary.kind === 'downloads' || secondary.kind === 'bluetooth') {
+          if (IconCtor) {
+            tree.activityBubbleInner.add_child?.(
+              new IconCtor({
+                icon_name: secondary.leftWing.icon || 'folder-download-symbolic',
+                style_class: 'nasu-island-core-icon',
+                icon_size: 12,
+              }),
+            );
+          }
+          const frac = secondary.rightWing.progress ?? 0.35;
+          tree.activityBubbleInner.add_child?.(
+            createMiniProgressRing(frac, rightTone, tree.dynamicSignals, 14),
+          );
+          tree.activityBubbleInner.add_child?.(
+            new LabelCtor({
+              style_class: `nasu-activity-bubble-label ${toneClassName(rightTone)}`.trim(),
+              text: clampLabelText(secondary.rightWing.label, 8),
+            }),
+          );
+        } else if (secondary.kind === 'timer') {
+          if (IconCtor) {
+            tree.activityBubbleInner.add_child?.(
+              new IconCtor({
+                icon_name: 'alarm-symbolic',
+                style_class: 'nasu-island-core-icon nasu-activity--amber',
+                icon_size: 12,
+              }),
+            );
+          }
+          tree.activityBubbleInner.add_child?.(
+            new LabelCtor({
+              style_class: 'nasu-activity-bubble-label nasu-activity--amber',
+              text: clampLabelText(secondary.rightWing.label, 8),
+            }),
+          );
+        } else {
+          if (IconCtor) {
+            tree.activityBubbleInner.add_child?.(
+              new IconCtor({
+                icon_name: secondary.leftWing.icon || 'battery-caution-symbolic',
+                style_class: `nasu-island-core-icon ${toneClassName(rightTone)}`.trim(),
+                icon_size: 12,
+              }),
+            );
+          }
+          tree.activityBubbleInner.add_child?.(
+            new LabelCtor({
+              style_class: `nasu-activity-bubble-label ${toneClassName(rightTone)}`.trim(),
+              text: clampLabelText(secondary.rightWing.label, 8),
+            }),
+          );
+        }
+      } else if (showMediaFallback && mediaView) {
+        bubbleClasses.push('nasu-activity-bubble--media');
+        tree.activityBubbleInner.add_child?.(createMiniAlbumArt(mediaView.artUrl));
+        tree.activityBubbleInner.add_child?.(createPillEqualizer(mediaView.fftBands));
+      }
+
+      tree.activityBubble.style_class = bubbleClasses.join(' ');
+      tree.activityBubble.visible = true;
+      tree.bubbleVisible = true;
+
+      if (!wasVisible && typeof tree.activityBubble.ease === 'function') {
+        try {
+          tree.activityBubble.remove_all_transitions?.();
+          applyPivot(tree.activityBubble, 0, 0.5);
+          tree.activityBubble.opacity = 0;
+          tree.activityBubble.scale_x = 0.72;
+          tree.activityBubble.scale_y = 0.72;
+          tree.activityBubble.translation_x = -8;
+          tree.activityBubble.ease({
+            opacity: 255,
+            scale_x: 1,
+            scale_y: 1,
+            translation_x: 0,
+            duration: 180,
+            mode:
+              modules.Clutter?.AnimationMode?.EASE_OUT_BACK ??
+              modules.Clutter?.AnimationMode?.EASE_OUT_QUAD ??
+              DEFAULT_EASE_OUT_BACK,
+          });
+        } catch {
+          tree.activityBubble.opacity = 255;
+          tree.activityBubble.scale_x = 1;
+          tree.activityBubble.scale_y = 1;
+          tree.activityBubble.translation_x = 0;
+        }
+      }
+    };
+
+    const createTwoWingLayout = (): {
+      readonly leftWingBox: GjsActorLike;
+      readonly rightWingBox: GjsActorLike;
+    } => {
+      const leftWingBox = new modules.St.BoxLayout({
+        style_class: 'nasu-activity-wing-left',
+        orientation: horizontalOrientation,
+        can_focus: false,
+        ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+      });
+      const notchSpacer = new modules.St.BoxLayout({
+        style_class: 'nasu-notch-wing-spacer',
+        can_focus: false,
+      });
+      safeSetSize(notchSpacer, 12, 4);
+      const rightWingBox = new modules.St.BoxLayout({
+        style_class: 'nasu-activity-wing-right',
+        orientation: horizontalOrientation,
+        can_focus: false,
+        ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+      });
+      tree.islandInner?.add_child?.(leftWingBox);
+      tree.islandInner?.add_child?.(notchSpacer);
+      tree.islandInner?.add_child?.(rightWingBox);
+      return { leftWingBox, rightWingBox };
+    };
+
+    // 3. Multi-wing Live Activities inside center Dynamic Island notch + detached compact bubble
     const active = state.activities.enabled ? state.activities.active : null;
+    const secondary =
+      state.activities.enabled && state.activities.secondary && state.activities.secondary.id !== active?.id
+        ? state.activities.secondary
+        : null;
+
     if (active) {
+      const leftTone = resolveTone(active, active.leftWing);
+      const rightTone = resolveTone(active, active.rightWing);
       const presentationClass =
         active.presentation === 'expanded'
           ? 'nasu-activity-card--expanded'
           : 'nasu-activity-pill--compact';
-      tree.islandCore.style_class = `nasu-island-core nasu-island-core--activity ${presentationClass}`;
+      const toneMod =
+        leftTone === 'danger' || rightTone === 'danger'
+          ? ' nasu-island-core--danger'
+          : leftTone === 'amber' || rightTone === 'amber'
+            ? ' nasu-island-core--amber'
+            : '';
+      const openMod = state.nook.router.isOpen ? ' nasu-island-core--open' : '';
+      tree.islandCore.style_class = `nasu-island-core nasu-island-core--activity nasu-activity--${active.kind} ${presentationClass}${toneMod}${openMod}${peekClass}`;
+
+      const { leftWingBox, rightWingBox } = createTwoWingLayout();
 
       if (active.kind === 'media-peek') {
-        const mediaView = options.widgetProvider?.getMediaView?.() ?? null;
-        tree.islandInner.add_child?.(
+        leftWingBox.add_child?.(
           createMiniAlbumArt(active.leftWing.artUrl ?? mediaView?.artUrl),
         );
-        tree.islandInner.add_child?.(
+        leftWingBox.add_child?.(
           new LabelCtor({
-            style_class: 'nasu-activity-wing',
+            style_class: 'nasu-activity-wing nasu-activity-wing--title',
             text: clampLabelText(active.leftWing.label, 20),
           }),
         );
-        tree.islandInner.add_child?.(createPillEqualizer(mediaView?.fftBands ?? []));
         const rightText = clampLabelText(active.rightWing.label, 14);
         if (rightText.length > 0) {
-          tree.islandInner.add_child?.(
+          rightWingBox.add_child?.(
             new LabelCtor({
               style_class: 'nasu-activity-wing nasu-activity-wing--muted',
               text: rightText,
             }),
           );
         }
+        rightWingBox.add_child?.(createPillEqualizer(mediaView?.fftBands ?? []));
+        renderDetachedCompactBubble(secondary, false);
         return;
       }
 
       if (IconCtor) {
-        tree.islandInner.add_child?.(
+        leftWingBox.add_child?.(
           new IconCtor({
             icon_name: active.leftWing.icon || 'view-grid-symbolic',
-            style_class: 'nasu-island-core-icon',
+            style_class: `nasu-island-core-icon ${toneClassName(leftTone)}`.trim(),
             icon_size: 13,
           }),
         );
       }
-      tree.islandInner.add_child?.(
+      const leftBaseText =
+        active.kind === 'battery-low'
+          ? translate('Low Battery')
+          : active.leftWing.label;
+      const leftDetailText =
+        active.presentation === 'expanded' && active.leftWing.detail
+          ? translate(active.leftWing.detail)
+          : '';
+      leftWingBox.add_child?.(
         new LabelCtor({
-          style_class:
-            active.leftWing.accent === 'warning'
-              ? 'nasu-activity-wing nasu-activity--warning'
-              : 'nasu-activity-wing',
+          style_class: `nasu-activity-wing ${toneClassName(leftTone)}`.trim(),
           text: clampLabelText(
-            active.leftWing.detail
-              ? `${active.leftWing.label} · ${active.leftWing.detail}`
-              : active.leftWing.label,
-            22,
+            leftDetailText ? `${leftBaseText} · ${leftDetailText}` : leftBaseText,
+            24,
           ),
         }),
       );
 
-      const ringProgress = active.rightWing.progress;
-      if (typeof ringProgress === 'number' && Number.isFinite(ringProgress)) {
-        tree.islandInner.add_child?.(
-          createMiniProgressRing(
-            ringProgress,
-            active.rightWing.accent === 'warning' || active.leftWing.accent === 'warning',
-            tree.dynamicSignals,
-          ),
-        );
+      // Right wing: Bluetooth multi-pod rings (L/R/Case) or single Cairo progress ring + metric label
+      const pods = active.rightWing.batteryPods;
+      if (active.kind === 'bluetooth' && pods && pods.length > 0) {
+        const podsRow = new modules.St.BoxLayout({
+          style_class: 'nasu-bt-pods-row',
+          orientation: horizontalOrientation,
+          can_focus: false,
+          ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+        });
+        for (const pod of pods) {
+          const podItem = new modules.St.BoxLayout({
+            style_class: 'nasu-bt-pod-item',
+            orientation: horizontalOrientation,
+            can_focus: false,
+            ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+          });
+          podItem.add_child?.(
+            createMiniProgressRing(
+              pod.percent / 100,
+              pod.percent <= 20 ? 'danger' : 'neutral',
+              tree.dynamicSignals,
+              14,
+            ),
+          );
+          podItem.add_child?.(
+            new LabelCtor({
+              style_class: 'nasu-bt-pod-label',
+              text: `${pod.key} ${pod.percent}%`,
+            }),
+          );
+          podsRow.add_child?.(podItem);
+        }
+        rightWingBox.add_child?.(podsRow);
       } else {
-        tree.islandInner.add_child?.(
+        const ringProgress =
+          typeof active.rightWing.progress === 'number' && Number.isFinite(active.rightWing.progress)
+            ? active.rightWing.progress
+            : active.kind === 'downloads'
+              ? 0.35
+              : undefined;
+        if (ringProgress !== undefined) {
+          rightWingBox.add_child?.(
+            createMiniProgressRing(ringProgress, rightTone, tree.dynamicSignals, 16),
+          );
+        }
+        rightWingBox.add_child?.(
           new LabelCtor({
-            style_class: 'nasu-island-core-label',
-            text: '•',
+            style_class: `nasu-activity-wing ${toneClassName(rightTone)}`.trim(),
+            text: clampLabelText(
+              active.rightWing.detail
+                ? `${active.rightWing.label} ${active.rightWing.detail}`
+                : active.rightWing.label,
+              16,
+            ),
           }),
         );
       }
 
-      tree.islandInner.add_child?.(
-        new LabelCtor({
-          style_class:
-            active.rightWing.accent === 'warning'
-              ? 'nasu-activity-wing nasu-activity--warning'
-              : 'nasu-activity-wing',
-          text: clampLabelText(
-            active.rightWing.detail
-              ? `${active.rightWing.label} ${active.rightWing.detail}`
-              : active.rightWing.label,
-            16,
-          ),
-        }),
-      );
+      renderDetachedCompactBubble(secondary, !secondary && isMediaPlaying);
       return;
     }
 
-    // 4. Idle / Playing media compact pill fallback or neutral nasuIsland pill
-    const mediaView = options.widgetProvider?.getMediaView?.() ?? null;
-    if (
-      state.activities.enabled &&
-      mediaView &&
-      mediaView.hasTrack &&
-      mediaView.playbackStatus === 'playing' &&
-      !state.nook.router.isOpen
-    ) {
-      tree.islandCore.style_class =
-        'nasu-island-core nasu-island-core--activity nasu-activity-pill--compact';
-      tree.islandInner.add_child?.(createMiniAlbumArt(mediaView.artUrl));
-      tree.islandInner.add_child?.(
+    // 4. Steady Media Playing 2-wing compact Island (left art + right 4-bar equalizer)
+    if (state.activities.enabled && isMediaPlaying && mediaView && !state.nook.router.isOpen) {
+      hideActivityBubble();
+      tree.islandCore.style_class = `nasu-island-core nasu-island-core--activity nasu-activity--media nasu-activity-pill--compact${peekClass}`;
+      const { leftWingBox, rightWingBox } = createTwoWingLayout();
+      leftWingBox.add_child?.(createMiniAlbumArt(mediaView.artUrl));
+      leftWingBox.add_child?.(
         new LabelCtor({
           style_class: 'nasu-island-core-label',
-          text: clampLabelText(mediaView.title, 18),
+          text: clampLabelText(mediaView.title, 16),
         }),
       );
-      tree.islandInner.add_child?.(createPillEqualizer(mediaView.fftBands));
+      rightWingBox.add_child?.(createPillEqualizer(mediaView.fftBands));
       return;
     }
 
+    // 5. Minimal hardware-inspired idle / open-grip notch core (zero "nasuIsland ▴/▾" clutter)
+    hideActivityBubble();
     tree.islandCore.style_class = state.nook.router.isOpen
-      ? 'nasu-island-core nasu-island-core--open'
-      : 'nasu-island-core';
-    if (IconCtor) {
-      tree.islandInner.add_child?.(
-        new IconCtor({
-          icon_name: 'view-grid-symbolic',
-          style_class: 'nasu-island-core-icon',
-          icon_size: 13,
-        }),
-      );
-    }
-    tree.islandInner.add_child?.(
-      new LabelCtor({
-        style_class: 'nasu-island-core-label',
-        text: state.nook.router.isOpen ? 'nasuIsland ▴' : 'nasuIsland ▾',
-      }),
-    );
+      ? `nasu-island-core nasu-island-core--open${peekClass}`
+      : `nasu-island-core nasu-island-core--idle${peekClass}`;
+    const grip = new modules.St.BoxLayout({
+      style_class: state.nook.router.isOpen
+        ? 'nasu-island-open-grip'
+        : shouldPeek
+          ? 'nasu-island-idle-capsule nasu-island-idle-capsule--peeking'
+          : 'nasu-island-idle-capsule',
+      can_focus: false,
+      ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+    });
+    safeSetSize(grip, state.nook.router.isOpen ? 44 : shouldPeek ? 64 : 50, 4);
+    tree.islandInner.add_child?.(grip);
   };
 
   const ensureNookTree = (): MountedNookTree | null => {
@@ -1861,6 +2406,34 @@ export function createGjsShellSurfaceAdapter(
       });
     }
 
+    let earMaterial: SurfaceMaterial = 'liquid-glass';
+    const earLeft = createConcaveEarCanvas(
+      'left',
+      14,
+      'nasu-nook-ear',
+      () => earMaterial,
+      staticSignals,
+    );
+    const earRight = createConcaveEarCanvas(
+      'right',
+      14,
+      'nasu-nook-ear',
+      () => earMaterial,
+      staticSignals,
+    );
+    if (earLeft) {
+      modules.Main.layoutManager.addChrome(earLeft, {
+        affectsStruts: false,
+        trackFullscreen: true,
+      });
+    }
+    if (earRight) {
+      modules.Main.layoutManager.addChrome(earRight, {
+        affectsStruts: false,
+        trackFullscreen: true,
+      });
+    }
+
     modules.Main.layoutManager.addChrome(root, {
       affectsStruts: false,
       trackFullscreen: true,
@@ -1868,6 +2441,14 @@ export function createGjsShellSurfaceAdapter(
 
     nookTree = {
       ...(backdrop ? { backdrop } : {}),
+      ...(earLeft ? { earLeft } : {}),
+      ...(earRight ? { earRight } : {}),
+      get earMaterial(): SurfaceMaterial {
+        return earMaterial;
+      },
+      set earMaterial(next: SurfaceMaterial) {
+        earMaterial = next;
+      },
       root,
       topRim,
       tabsRow,
@@ -1887,6 +2468,10 @@ export function createGjsShellSurfaceAdapter(
   const renderNookPanel = (state: ShellRenderState): void => {
     const LabelCtor = modules.St.Label;
     const ButtonCtor = modules.St.Button;
+    if (state.fullscreenHidden) {
+      destroyNookPanelImmediate();
+      return;
+    }
     if (!canBuildRichTree || !LabelCtor || !state.nook.router.isOpen) {
       closeNookAnimated();
       return;
@@ -1953,6 +2538,26 @@ export function createGjsShellSurfaceAdapter(
     safeSetPosition(panel.root, panelX, panelY);
     safeSetSize(panel.root, panelWidth, panelHeight);
     syncBlurEffect(panel.root, activeLayout.material === 'liquid-glass', panelWidth, panelHeight);
+
+    const earSize = 14;
+    const earMatChanged = panel.earMaterial !== activeLayout.material;
+    panel.earMaterial = activeLayout.material;
+    if (panel.earLeft) {
+      safeSetPosition(panel.earLeft, panelX - earSize, panelY);
+      safeSetSize(panel.earLeft, earSize, earSize);
+      panel.earLeft.visible = true;
+      if (earMatChanged) {
+        panel.earLeft.queue_repaint?.();
+      }
+    }
+    if (panel.earRight) {
+      safeSetPosition(panel.earRight, panelX + panelWidth, panelY);
+      safeSetSize(panel.earRight, earSize, earSize);
+      panel.earRight.visible = true;
+      if (earMatChanged) {
+        panel.earRight.queue_repaint?.();
+      }
+    }
 
     if (panel.scrollView) {
       const policyNever = modules.St.PolicyType?.NEVER ?? 2;
@@ -2311,9 +2916,9 @@ export function createGjsShellSurfaceAdapter(
       applyPivot(panel.root, 0.5, 0);
       if (typeof panel.root.ease === 'function') {
         panel.root.opacity = 0;
-        panel.root.scale_x = 0.94;
-        panel.root.scale_y = 0.86;
-        panel.root.translation_y = -8;
+        panel.root.scale_x = 0.88;
+        panel.root.scale_y = 0.72;
+        panel.root.translation_y = -10;
         panel.root.visible = true;
         try {
           panel.root.ease({
@@ -2321,12 +2926,24 @@ export function createGjsShellSurfaceAdapter(
             scale_x: 1,
             scale_y: 1,
             translation_y: 0,
-            duration: 240,
+            duration: 320,
             mode:
               modules.Clutter?.AnimationMode?.EASE_OUT_BACK ??
               modules.Clutter?.AnimationMode?.EASE_OUT_EXPO ??
               DEFAULT_EASE_OUT_BACK,
           });
+          for (const ear of [panel.earLeft, panel.earRight]) {
+            if (ear && typeof ear.ease === 'function') {
+              ear.opacity = 0;
+              ear.translation_y = -6;
+              ear.ease({
+                opacity: 255,
+                translation_y: 0,
+                duration: 240,
+                mode: modules.Clutter?.AnimationMode?.EASE_OUT_QUAD ?? DEFAULT_EASE_OUT_QUAD,
+              });
+            }
+          }
         } catch {
           panel.root.opacity = 255;
           panel.root.scale_x = 1;
@@ -2365,7 +2982,7 @@ export function createGjsShellSurfaceAdapter(
   const renderHudOverlay = (state: ShellRenderState): void => {
     const LabelCtor = modules.St.Label;
     const IconCtor = modules.St.Icon;
-    const activeHud = state.hud.visible ? state.hud.active : null;
+    const activeHud = !state.fullscreenHidden && state.hud.visible ? state.hud.active : null;
     // Inline HUD is rendered inside the center Dynamic Island pill; tear down any floating pill.
     if (!canBuildRichTree || !LabelCtor || !activeHud || state.hud.style === 'inline') {
       destroyHudActor();
@@ -2381,6 +2998,7 @@ export function createGjsShellSurfaceAdapter(
     }
 
     const animateIn = !hudWasVisible;
+    disconnectSignals(hudSignals);
     if (hudActor) {
       safeRemoveChromeAndDestroy(hudActor);
       hudActor = null;
@@ -2444,7 +3062,9 @@ export function createGjsShellSurfaceAdapter(
         );
       }
 
-      pill.add_child?.(buildBrightnessCometBar(activeHud.level, 176));
+      pill.add_child?.(
+        buildBrightnessCometBar(activeHud.level, 176, activeHud.precision, hudSignals),
+      );
 
       if (activeHud.precision === 'fine') {
         pill.add_child?.(
@@ -2551,17 +3171,16 @@ export function createGjsShellSurfaceAdapter(
       if (disposed) {
         return;
       }
+      const isFullscreen = state.fullscreenHidden === true;
       const statusInfo = options.getStatusBarInfo?.() ?? defaultStatusBarInfo();
       const nextConnectors = new Set<string>();
       for (const layout of state.monitors) {
         const connector = layout.monitor.connector;
         nextConnectors.add(connector);
+        const desiredStruts = !isFullscreen && layout.topBarMode === 'seamless-full-width';
         let tree = barTrees.get(connector);
         if (!tree) {
           tree = createBarTree(layout);
-          barTrees.set(connector, tree);
-        } else {
-          const desiredStruts = layout.topBarMode === 'seamless-full-width';
           if (tree.affectsStruts !== desiredStruts) {
             try {
               modules.Main.layoutManager.removeChrome(tree.root);
@@ -2574,8 +3193,24 @@ export function createGjsShellSurfaceAdapter(
             });
             tree.affectsStruts = desiredStruts;
           }
+          barTrees.set(connector, tree);
+        } else if (tree.affectsStruts !== desiredStruts) {
+          try {
+            modules.Main.layoutManager.removeChrome(tree.root);
+          } catch {
+            // Ignore if not currently registered.
+          }
+          modules.Main.layoutManager.addChrome(tree.root, {
+            affectsStruts: desiredStruts,
+            trackFullscreen: true,
+          });
+          tree.affectsStruts = desiredStruts;
         }
-        tree.root.style_class = layout.styleClasses.join(' ');
+        const barClasses = [...layout.styleClasses];
+        if (state.nook.router.isOpen && !isFullscreen) {
+          barClasses.push('nasu-top-bar--nook-open');
+        }
+        tree.root.style_class = barClasses.join(' ');
         safeSetPosition(tree.root, layout.barBounds.x, layout.barBounds.y);
         safeSetSize(tree.root, layout.barBounds.width, layout.barBounds.height);
         if (tree.leftBox && tree.rightBox) {
@@ -2583,7 +3218,40 @@ export function createGjsShellSurfaceAdapter(
           safeSetSize(tree.leftBox, sideWidth, layout.barBounds.height);
           safeSetSize(tree.rightBox, sideWidth, layout.barBounds.height);
         }
-        tree.root.visible = layout.barVisible;
+        const shouldShowBar = !isFullscreen && layout.barVisible;
+        const materialChanged = tree.material !== layout.material;
+        tree.material = layout.material;
+        if (materialChanged) {
+          tree.notchEarLeft?.queue_repaint?.();
+          tree.notchEarRight?.queue_repaint?.();
+        }
+        syncBlurEffect(
+          tree.root,
+          shouldShowBar && layout.material === 'liquid-glass',
+          layout.barBounds.width,
+          layout.barBounds.height,
+        );
+        if (isFullscreen) {
+          tree.wasHiddenByFullscreen = true;
+          tree.root.visible = false;
+        } else {
+          const restoringFromFullscreen = tree.wasHiddenByFullscreen;
+          tree.wasHiddenByFullscreen = false;
+          tree.root.visible = shouldShowBar;
+          if (restoringFromFullscreen && shouldShowBar && typeof tree.root.ease === 'function') {
+            try {
+              tree.root.remove_all_transitions?.();
+              tree.root.opacity = 0;
+              tree.root.ease({
+                opacity: 255,
+                duration: 180,
+                mode: modules.Clutter?.AnimationMode?.EASE_OUT_QUAD ?? DEFAULT_EASE_OUT_QUAD,
+              });
+            } catch {
+              tree.root.opacity = 255;
+            }
+          }
+        }
         updateBarTreeContent(tree, state, statusInfo);
       }
 

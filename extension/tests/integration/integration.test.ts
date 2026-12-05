@@ -2084,3 +2084,441 @@ test('PR #8 UI parity (WP-1..WP-7): compact 3-col nook, media scrubber/FFT/lyric
   assert.equal(app.scope.activeCount, 0);
   assert.equal(chromeActors.size, 0);
 });
+
+test('PR #8 P1/4 (#1/#4/#5): concave-ear notch glass, hover-peek 120ms, fullscreen auto-hide/restore, 2-wing Live Activities + compact bubble (5 states), and Cairo Brightness Comet HUD', async () => {
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  const transport = new InMemoryDaemonTransport();
+  const ipc = createIpcClientHandle({ transport });
+
+  const chromeActors = new Map<GjsActorLike, Record<string, boolean> | undefined>();
+  const cairoCalls: { readonly styleClass: string; readonly ops: string[] }[] = [];
+  const appliedBlurConfigs: { readonly actorClass: string; readonly radius: number; readonly mode: number }[] = [];
+
+  class P1RichActor extends FakeSignalEmitter implements GjsActorLike {
+    public style_class: string;
+    public visible = true;
+    public text: string;
+    public label: string;
+    public icon_name: string;
+    public accessible_name: string;
+    public style: string;
+    public reactive: boolean;
+    public can_focus: boolean;
+    public opacity = 255;
+    public scale_x = 1;
+    public scale_y = 1;
+    public translation_x = 0;
+    public translation_y = 0;
+    public width = 0;
+    public height = 0;
+    public readonly children: P1RichActor[] = [];
+    public readonly effects = new Map<string, unknown>();
+    public readonly easeHistory: Record<string, unknown>[] = [];
+    public destroyed = false;
+
+    public constructor(params?: Record<string, unknown>) {
+      super();
+      this.style_class = typeof params?.['style_class'] === 'string' ? params['style_class'] : '';
+      this.text = typeof params?.['text'] === 'string' ? params['text'] : '';
+      this.label = typeof params?.['label'] === 'string' ? params['label'] : '';
+      this.icon_name = typeof params?.['icon_name'] === 'string' ? params['icon_name'] : '';
+      this.accessible_name =
+        typeof params?.['accessible_name'] === 'string' ? params['accessible_name'] : '';
+      this.style = typeof params?.['style'] === 'string' ? params['style'] : '';
+      this.reactive = Boolean(params?.['reactive']);
+      this.can_focus = Boolean(params?.['can_focus']);
+    }
+
+    public set_position(_x: number, _y: number): void {
+      // No-op in mock.
+    }
+
+    public set_size(width: number, height: number): void {
+      this.width = width;
+      this.height = height;
+    }
+
+    public get_size(): readonly [number, number] {
+      return [this.width, this.height];
+    }
+
+    public set_child(child: GjsActorLike | null): void {
+      this.children.length = 0;
+      if (child) {
+        this.children.push(child as P1RichActor);
+      }
+    }
+
+    public add_child(child: GjsActorLike): void {
+      this.children.push(child as P1RichActor);
+    }
+
+    public remove_all_children(): void {
+      this.children.length = 0;
+    }
+
+    public get_surface_size(): readonly [number, number] {
+      return [Math.max(10, this.width), Math.max(10, this.height)];
+    }
+
+    public get_context(): GjsCairoContextLike {
+      const ops: string[] = [];
+      const rec = { styleClass: this.style_class, ops };
+      cairoCalls.push(rec);
+      return {
+        setSourceRGBA: () => {
+          ops.push('rgba');
+        },
+        setLineWidth: () => {
+          ops.push('lw');
+        },
+        setLineCap: () => {
+          ops.push('cap');
+        },
+        newPath: () => {
+          ops.push('newPath');
+        },
+        moveTo: () => {
+          ops.push('moveTo');
+        },
+        lineTo: () => {
+          ops.push('lineTo');
+        },
+        arc: () => {
+          ops.push('arc');
+        },
+        rectangle: () => {
+          ops.push('rect');
+        },
+        closePath: () => {
+          ops.push('closePath');
+        },
+        stroke: () => {
+          ops.push('stroke');
+        },
+        fill: () => {
+          ops.push('fill');
+        },
+        $dispose: () => {
+          ops.push('dispose');
+        },
+      };
+    }
+
+    public queue_repaint(): void {
+      this.emit('repaint', this);
+    }
+
+    public add_effect_with_name(name: string, effect: unknown): void {
+      this.effects.set(name, effect);
+      const cfg = effect as { readonly radius?: number; readonly mode?: number };
+      appliedBlurConfigs.push({
+        actorClass: this.style_class,
+        radius: cfg.radius ?? 0,
+        mode: cfg.mode ?? 0,
+      });
+    }
+
+    public remove_effect_by_name(name: string): void {
+      this.effects.delete(name);
+    }
+
+    public get_effect(name: string): unknown {
+      return this.effects.get(name);
+    }
+
+    public ease(params: Record<string, unknown>): void {
+      this.easeHistory.push(params);
+      if (typeof params['opacity'] === 'number') {
+        this.opacity = params['opacity'];
+      }
+      if (typeof params['scale_x'] === 'number') {
+        this.scale_x = params['scale_x'];
+      }
+      if (typeof params['scale_y'] === 'number') {
+        this.scale_y = params['scale_y'];
+      }
+      if (typeof params['translation_y'] === 'number') {
+        this.translation_y = params['translation_y'];
+      }
+      if (typeof params['onComplete'] === 'function') {
+        (params['onComplete'] as () => void)();
+      }
+    }
+
+    public remove_all_transitions(): void {
+      // No-op in mock.
+    }
+
+    public destroy(): void {
+      this.destroyed = true;
+    }
+  }
+
+  class FakeFocusWindow extends FakeSignalEmitter {
+    public fullscreen = false;
+    public is_fullscreen(): boolean {
+      return this.fullscreen;
+    }
+  }
+
+  class FakeBlurEffect {
+    public readonly radius: number;
+    public readonly mode: number;
+    public readonly brightness: number;
+    public constructor(params?: Record<string, unknown>) {
+      this.radius = typeof params?.['radius'] === 'number' ? params['radius'] : 0;
+      this.mode = typeof params?.['mode'] === 'number' ? params['mode'] : 0;
+      this.brightness = typeof params?.['brightness'] === 'number' ? params['brightness'] : 0;
+    }
+  }
+
+  const stageSignals = new FakeSignalEmitter();
+  const displaySignals = new FakeSignalEmitter();
+  let currentFocusWindow: FakeFocusWindow | null = new FakeFocusWindow();
+
+  const modules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: P1RichActor,
+      Label: P1RichActor,
+      Button: P1RichActor,
+      Icon: P1RichActor,
+      ScrollView: P1RichActor,
+      DrawingArea: P1RichActor,
+      PolicyType: { AUTOMATIC: 1, NEVER: 2 },
+    },
+    Clutter: {
+      Orientation: { HORIZONTAL: 0, VERTICAL: 1 },
+      ActorAlign: { FILL: 0, START: 1, CENTER: 2, END: 3 },
+      AnimationMode: { EASE_OUT_BACK: 27, EASE_OUT_QUAD: 3, EASE_IN_QUAD: 2 },
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 6, SCROLL: 8 },
+      ScrollDirection: { UP: 0, DOWN: 1, SMOOTH: 4 },
+      KEY_Escape: 0xff1b,
+      EVENT_STOP: true,
+      EVENT_PROPAGATE: false,
+    },
+    Shell: {
+      BlurEffect: FakeBlurEffect,
+      BlurMode: { ACTOR: 0, BACKGROUND: 1 },
+    },
+    hasShellGlobal: true,
+    Main: {
+      panel: { visible: true, height: 32 },
+      layoutManager: {
+        primaryIndex: 0,
+        panelBox: { height: 32 },
+        monitors: [
+          { index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+        ],
+        addChrome(actor: GjsActorLike, params?: Record<string, boolean>): void {
+          chromeActors.set(actor, params);
+        },
+        removeChrome(actor: GjsActorLike): void {
+          chromeActors.delete(actor);
+        },
+      },
+    },
+    global: {
+      stage: stageSignals,
+      display: Object.assign(displaySignals, {
+        get_focus_window: () => currentFocusWindow,
+      }),
+    },
+  };
+
+  const allNodes = (): P1RichActor[] => {
+    const out: P1RichActor[] = [];
+    const walk = (node: P1RichActor): void => {
+      out.push(node);
+      for (const child of node.children) {
+        walk(child);
+      }
+    };
+    for (const actor of chromeActors.keys()) {
+      walk(actor as P1RichActor);
+    }
+    return out;
+  };
+
+  const bridge = createGnomeRuntimeBridge(modules);
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    ipc,
+    runtimeBridge: bridge,
+    autoConnectIpc: false,
+  });
+  app.start();
+  await ipc.connect();
+
+  // #1a. Idle notch has concave top ears, Liquid Glass BlurEffect (radius=32, BACKGROUND), and ZERO "nasuIsland ▴/▾" text.
+  const idleNodes = allNodes();
+  assert.ok(idleNodes.some((n) => n.style_class.includes('nasu-notch-ear--left')));
+  assert.ok(idleNodes.some((n) => n.style_class.includes('nasu-notch-ear--right')));
+  assert.ok(idleNodes.some((n) => n.style_class.includes('nasu-island-idle-capsule')));
+  assert.equal(
+    idleNodes.some((n) => n.text.includes('nasuIsland ▴') || n.text.includes('nasuIsland ▾')),
+    false,
+  );
+  assert.ok(appliedBlurConfigs.some((b) => b.radius === 32 && b.mode === 1));
+
+  // #1b. Hover-peek 120ms marks islandCore with --peeking and runs spring ease() before opening Nook with concave ears.
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  const peekCore = allNodes().find((n) => n.style_class.includes('nasu-island-core'));
+  assert.ok(peekCore?.style_class.includes('nasu-island-core--peeking'));
+  assert.ok((peekCore?.easeHistory.length ?? 0) >= 1);
+
+  timerDriver.fireNextTimeout();
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-nook-ear--left')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-nook-ear--right')));
+
+  // #1c. Fullscreen auto-hide via notify::fullscreen on focused window -> closes Nook, hides bar & releases struts, then restores cleanly.
+  assert.equal(currentFocusWindow.activeSignalCount, 1);
+  currentFocusWindow.fullscreen = true;
+  currentFocusWindow.emit('notify::fullscreen');
+  assert.equal(app.coordinator.isFullscreenHidden(), true);
+  assert.equal(app.coordinator.nook.isOpen(), false);
+  const barEntryFs = [...chromeActors.entries()].find(([actor]) =>
+    actor.style_class.includes('nasu-top-bar'),
+  );
+  assert.ok(barEntryFs);
+  assert.equal(barEntryFs[0].visible, false);
+  assert.equal(barEntryFs[1]?.['affectsStruts'], false);
+
+  // Switch focus to a non-fullscreen window -> old window signal is disconnected cleanly and Top Bar + struts restore!
+  const prevFocusWindow = currentFocusWindow;
+  const nextFocusWindow = new FakeFocusWindow();
+  nextFocusWindow.fullscreen = false;
+  currentFocusWindow = nextFocusWindow;
+  displaySignals.emit('notify::focus-window');
+  assert.equal(prevFocusWindow.activeSignalCount, 0);
+  assert.equal(nextFocusWindow.activeSignalCount, 1);
+  assert.equal(app.coordinator.isFullscreenHidden(), false);
+  const barEntryRestored = [...chromeActors.entries()].find(([actor]) =>
+    actor.style_class.includes('nasu-top-bar'),
+  );
+  assert.equal(barEntryRestored?.[0].visible, true);
+  assert.equal(barEntryRestored?.[1]?.['affectsStruts'], true);
+
+  // #4. Multi-wing Live Activities (all 5 states + detached compact bubble bud->absorb).
+  // 4.1 Downloads progress ring
+  app.coordinator.activities.handleDownloadsUpdate([
+    {
+      id: 'dl-iso',
+      fileName: 'ubuntu.iso',
+      path: '/home/nhatnam/Downloads/ubuntu.iso',
+      bytesReceived: 400,
+      bytesTotal: 1000,
+      status: 'active',
+      updatedAtMs: 1_000,
+    },
+  ]);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-activity-wing-left')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-activity-wing-right')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-activity--downloads')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-pill-ring')));
+  assert.ok(allNodes().some((n) => n.text === '40%'));
+
+  // 4.2 Timer (amber #f59e0b) preempts Downloads -> Downloads moves into detached compact bubble!
+  app.coordinator.activities.setTimerActivity({
+    id: 'timer-1',
+    label: 'Focus',
+    remainingSec: 95,
+    totalSec: 600,
+    running: true,
+  });
+  const timerNodes = allNodes();
+  assert.ok(timerNodes.some((n) => n.style_class.includes('nasu-activity--timer')));
+  assert.ok(timerNodes.some((n) => n.style_class.includes('nasu-activity--amber') && n.text === '01:35'));
+  const bubbleNode = timerNodes.find((n) => n.style_class.includes('nasu-activity-bubble--downloads'));
+  assert.ok(bubbleNode);
+  assert.equal(bubbleNode.visible, true);
+
+  // 4.3 Media Quick Peek 2.5s (mini album art + title/artist + 4 equalizer bars, expanded)
+  app.coordinator.activities.handleMediaState({
+    playerId: 'spotify',
+    identity: 'Spotify',
+    playbackStatus: 'playing',
+    title: 'Neon Drift',
+    artist: 'Nasu',
+    album: 'Glass',
+    artUrl: 'file:///tmp/album.png',
+    positionMs: 5_000,
+    durationMs: 210_000,
+    canControl: true,
+  });
+  const mediaPeekNodes = allNodes();
+  assert.ok(mediaPeekNodes.some((n) => n.style_class.includes('nasu-activity--media-peek')));
+  assert.ok(mediaPeekNodes.some((n) => n.style_class.includes('nasu-activity-card--expanded')));
+  assert.ok(mediaPeekNodes.some((n) => n.style_class.includes('nasu-pill-mini-art')));
+  assert.equal(mediaPeekNodes.filter((n) => n.style_class.includes('nasu-pill-eq-bar')).length, 4);
+
+  // 4.4 Bluetooth card 5s with Cairo L/R/Case progress rings
+  app.coordinator.activities.handleBluetoothEvent({
+    address: 'AA:BB:CC:DD:EE:01',
+    name: 'AirPods Pro',
+    connected: true,
+    batteryPercent: 88,
+    leftBatteryPercent: 92,
+    rightBatteryPercent: 84,
+    caseBatteryPercent: 76,
+    icon: 'audio-headphones-symbolic',
+  });
+  const btNodes = allNodes();
+  assert.ok(btNodes.some((n) => n.style_class.includes('nasu-bt-pods-row')));
+  assert.ok(btNodes.some((n) => n.style_class.includes('nasu-bt-pod-label') && n.text === 'L 92%'));
+  assert.ok(btNodes.some((n) => n.style_class.includes('nasu-bt-pod-label') && n.text === 'R 84%'));
+  assert.ok(btNodes.some((n) => n.style_class.includes('nasu-bt-pod-label') && n.text === 'C 76%'));
+
+  // 4.5 Low battery <= 20% red danger alert (#ef4444)
+  app.coordinator.activities.handleBatteryState({
+    percentage: 15,
+    state: 'discharging',
+    lowSticky: true,
+  });
+  const lowBatNodes = allNodes();
+  assert.ok(lowBatNodes.some((n) => n.style_class.includes('nasu-island-core--danger')));
+  assert.ok(lowBatNodes.some((n) => n.style_class.includes('nasu-pill-ring--danger')));
+  assert.ok(lowBatNodes.some((n) => n.style_class.includes('nasu-activity--danger') && n.text === '15%'));
+
+  // #5. Brightness HUD Comet Glow rendered via Cairo DrawingArea (both Classic and Inline, zero slider knob)
+  const cairoBeforeComet = cairoCalls.length;
+  app.coordinator.hud.showBrightness(0.75, 'fine', 'eDP-1');
+  const classicComet = allNodes().find((n) =>
+    n.style_class.split(' ').includes('nasu-hud-brightness-comet'),
+  );
+  assert.ok(classicComet);
+  assert.equal(classicComet.activeSignalCount, 1);
+  assert.ok(
+    cairoCalls
+      .slice(cairoBeforeComet)
+      .some(
+        (c) =>
+          c.styleClass.split(' ').includes('nasu-hud-brightness-comet') &&
+          c.ops.includes('arc') &&
+          c.ops.includes('fill'),
+      ),
+  );
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-hud-fine-badge') && n.text === '1/64'));
+
+  // Switch to Inline HUD -> Classic HUD comet signal disconnected cleanly and Inline comet painted.
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hudStyle, 'inline');
+  assert.equal(classicComet.activeSignalCount, 0);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-island-core--inline-hud')));
+  assert.ok(
+    allNodes().some((n) => n.style_class.split(' ').includes('nasu-hud-brightness-comet')),
+  );
+
+  // Dispose cleans up 100% of signals, focus-window fullscreen listeners, and chrome actors.
+  app.dispose();
+  assert.equal(app.scope.activeCount, 0);
+  assert.equal(chromeActors.size, 0);
+  assert.equal(nextFocusWindow.activeSignalCount, 0);
+  assert.equal(displaySignals.activeSignalCount, 0);
+  assert.equal(stageSignals.activeSignalCount, 0);
+});

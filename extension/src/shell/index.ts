@@ -160,6 +160,8 @@ export interface ShellCoordinator extends Disposable {
   handleKeyPress(keyName: string): boolean;
   handleOutsideClick(): boolean;
   handleFocusWindowChanged(): boolean;
+  setFullscreenHidden(hidden: boolean): boolean;
+  isFullscreenHidden(): boolean;
   handleToggleShortcut(): NookMode;
   toggleNookFromPill(target?: OpenNookMode): NookMode;
   handleCenterScroll(direction: 'open' | 'close'): NookMode;
@@ -190,6 +192,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
   let lastMountedWidgetIds: readonly string[] = [];
   let mountedWidgetHandles = new Map<string, WidgetHandle>();
   let ipcConnected = false;
+  let fullscreenHidden = false;
   let started = false;
   let disposed = false;
 
@@ -285,9 +288,27 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     const topPanelHeight = surfaceAdapter.getTopPanelHeight?.();
     return enabled.map((monitor) => {
       const revealedForMonitor =
+        !fullscreenHidden &&
         hoverSnap.seamlessBarRevealed &&
         (hoverSnap.activeMonitor === null || hoverSnap.activeMonitor === monitor.connector);
-      return computeMonitorShellLayout(monitor, settings, mode, revealedForMonitor, topPanelHeight);
+      const layout = computeMonitorShellLayout(
+        monitor,
+        settings,
+        mode,
+        revealedForMonitor,
+        topPanelHeight,
+      );
+      if (!fullscreenHidden) {
+        return layout;
+      }
+      const nextClasses = layout.styleClasses.includes('nasu-top-bar--hidden')
+        ? [...layout.styleClasses, 'nasu-top-bar--fullscreen-hidden']
+        : [...layout.styleClasses, 'nasu-top-bar--hidden', 'nasu-top-bar--fullscreen-hidden'];
+      return {
+        ...layout,
+        barVisible: false,
+        styleClasses: nextClasses,
+      };
     });
   };
 
@@ -301,6 +322,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       activities: activities.getSnapshot(),
       hud: hud.getSnapshot(),
       ipcConnected,
+      fullscreenHidden,
     };
   };
 
@@ -471,6 +493,9 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     },
 
     handlePointerMove(pointerX: number, pointerY: number): HoverZoneSnapshot {
+      if (fullscreenHidden) {
+        return hover.getSnapshot();
+      }
       return hover.handlePointerMove(pointerX, pointerY);
     },
 
@@ -537,7 +562,39 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       return closed;
     },
 
+    setFullscreenHidden(hidden: boolean): boolean {
+      if (disposed) {
+        return false;
+      }
+      const next = Boolean(hidden);
+      if (next === fullscreenHidden) {
+        return false;
+      }
+      fullscreenHidden = next;
+      if (next) {
+        if (nook.isEditMode()) {
+          nook.setEditMode(false);
+        }
+        if (nook.isOpen()) {
+          nook.close('fullscreen');
+        }
+        hover.cancelPendingDwell();
+        hover.handlePointerLeave();
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+        hud.hide();
+      }
+      renderAll();
+      return true;
+    },
+
+    isFullscreenHidden(): boolean {
+      return fullscreenHidden;
+    },
+
     handleToggleShortcut(): NookMode {
+      if (fullscreenHidden) {
+        return nook.getMode();
+      }
       const next = nook.handleShortcut();
       if (next === 'closed') {
         hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
@@ -550,7 +607,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     },
 
     toggleNookFromPill(target?: OpenNookMode): NookMode {
-      if (disposed) {
+      if (disposed || fullscreenHidden) {
         return nook.getMode();
       }
       if (nook.isOpen()) {
@@ -582,7 +639,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     },
 
     handleCenterScroll(direction: 'open' | 'close'): NookMode {
-      if (disposed) {
+      if (disposed || fullscreenHidden) {
         return nook.getMode();
       }
       if (direction === 'open') {
