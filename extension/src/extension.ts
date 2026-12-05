@@ -136,6 +136,25 @@ function createDiskUsageReader(): () => { readonly usedGb: number; readonly tota
   };
 }
 
+function createFileSizeReader(): (filePath: string) => number | null {
+  return (filePath: string): number | null => {
+    try {
+      if (!filePath || !filePath.startsWith('/')) {
+        return null;
+      }
+      const file = Gio.File.new_for_path(filePath);
+      const info = file.query_info?.('standard::size', 0, null);
+      const size = info?.get_size?.();
+      if (typeof size === 'number' && Number.isFinite(size) && size >= 0) {
+        return size;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+}
+
 export default class NasuIslandExtension extends Extension {
   private scope: LifecycleScope | null = null;
   private app: IntegratedNasuIslandApp | null = null;
@@ -178,6 +197,7 @@ export default class NasuIslandExtension extends Extension {
       downloadsDirPath,
       readCpuTemperatureC: createThermalTempReader(),
       readDiskUsage: createDiskUsageReader(),
+      readFileSize: createFileSizeReader(),
       translate: (msgid) => this.gettext(msgid),
       openPreferences: () => {
         try {

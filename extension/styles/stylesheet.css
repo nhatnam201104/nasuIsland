@@ -541,28 +541,83 @@
   border: 1px dashed rgba(255, 255, 255, 0.24);
   border-radius: 14px;
   padding: 8px;
+  spacing: 10px;
+}
+
+.nasu-edit-grid-section {
   spacing: 8px;
 }
 
-.nasu-nook-edit-card {
-  background-color: rgba(255, 255, 255, 0.07);
+.nasu-nook-edit-card,
+.nasu-edit-slot {
+  background-color: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 12px;
-  padding: 8px 10px;
-  spacing: 6px;
+  border-radius: 13px;
+  padding: 7px 8px;
+  spacing: 5px;
+}
+
+.nasu-edit-slot:hover {
+  border-color: rgba(255, 255, 255, 0.30);
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+.nasu-edit-slot--dragging,
+.nasu-nook-widget-card--dragging {
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  background-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+}
+
+.nasu-edit-placeholder {
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1.5px dashed rgba(255, 255, 255, 0.52);
+  border-radius: 13px;
+  padding: 10px;
+  min-height: 92px;
+  spacing: 4px;
+}
+
+.nasu-edit-placeholder-label {
+  color: rgba(244, 246, 250, 0.88);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .nasu-edit-card-top,
+.nasu-edit-slot-bar,
 .nasu-edit-card-controls,
-.nasu-edit-add-row {
+.nasu-edit-add-row,
+.nasu-edit-catalog-row,
+.nasu-edit-catalog-header,
+.nasu-edit-catalog-top {
   spacing: 6px;
+}
+
+.nasu-edit-drag-handle {
+  color: rgba(244, 246, 250, 0.46);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nasu-edit-preview-body {
+  padding: 2px 0;
+}
+
+.nasu-edit-widget-preview {
+  background-color: rgba(10, 12, 16, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 9px;
+  padding: 5px 6px;
 }
 
 .nasu-edit-remove-btn {
   background-color: #dc2626;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
-  padding: 1px 6px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 5px;
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
@@ -572,20 +627,73 @@
   background-color: #ef4444;
 }
 
+.nasu-edit-catalog {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 8px;
+  spacing: 7px;
+}
+
+.nasu-edit-catalog-title {
+  color: rgba(244, 246, 250, 0.92);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nasu-edit-catalog-hint {
+  color: rgba(244, 246, 250, 0.56);
+  font-size: 10px;
+}
+
+.nasu-edit-catalog-card,
 .nasu-edit-add-slot {
-  background-color: rgba(255, 255, 255, 0.03);
+  background-color: rgba(255, 255, 255, 0.04);
   border: 1px dashed rgba(255, 255, 255, 0.28);
-  border-radius: 10px;
-  padding: 6px 10px;
-  color: rgba(244, 246, 250, 0.80);
+  border-radius: 11px;
+  padding: 7px 9px;
+  color: rgba(244, 246, 250, 0.88);
   font-size: 11px;
   font-weight: 600;
 }
 
+.nasu-edit-catalog-card:hover,
 .nasu-edit-add-slot:hover {
   background-color: rgba(255, 255, 255, 0.10);
-  border-color: rgba(255, 255, 255, 0.44);
+  border-color: rgba(255, 255, 255, 0.48);
   color: #ffffff;
+}
+
+.nasu-edit-catalog-card--dragging {
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+.nasu-edit-catalog-inner {
+  spacing: 3px;
+}
+
+.nasu-edit-catalog-icon {
+  color: rgba(244, 246, 250, 0.88);
+}
+
+.nasu-edit-catalog-name {
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nasu-edit-catalog-desc {
+  color: rgba(244, 246, 250, 0.62);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.nasu-edit-catalog-plus {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 0 5px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .nasu-nook-widget-card {
@@ -980,28 +1088,105 @@
   color: #f59e0b;
 }
 
-/* WP-7: File Tray DropArea & TimerRuler */
+/* WP-7 / P3: File Tray DropArea, File Chips & Downloads Ring/Shimmer */
 .nasu-tray-dropzone {
   background-color: rgba(255, 255, 255, 0.04);
-  border: 1px dashed rgba(255, 255, 255, 0.28);
+  border: 1.5px dashed rgba(255, 255, 255, 0.28);
   border-radius: 10px;
   padding: 8px 10px;
   spacing: 6px;
 }
 
 .nasu-tray-dropzone--active {
-  background-color: rgba(244, 244, 245, 0.12);
+  background-color: rgba(244, 244, 245, 0.14);
   border-color: #f4f4f5;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.14);
 }
 
 .nasu-dropzone-icon {
-  color: rgba(244, 246, 250, 0.80);
+  color: rgba(244, 246, 250, 0.84);
 }
 
 .nasu-dropzone-label {
-  color: rgba(244, 246, 250, 0.72);
+  color: rgba(244, 246, 250, 0.78);
   font-size: 11px;
   font-weight: 500;
+}
+
+.nasu-tray-chips-list,
+.nasu-downloads-list {
+  spacing: 5px;
+}
+
+.nasu-tray-file-chip {
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 5px 8px;
+  spacing: 7px;
+}
+
+.nasu-tray-file-chip:hover {
+  background-color: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+.nasu-tray-chip-icon,
+.nasu-download-file-icon {
+  color: rgba(244, 246, 250, 0.88);
+}
+
+.nasu-tray-chip-info,
+.nasu-download-meta-col {
+  spacing: 2px;
+}
+
+.nasu-tray-chip-name {
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.nasu-tray-chip-meta,
+.nasu-download-progress-label {
+  color: rgba(244, 246, 250, 0.58);
+  font-size: 10px;
+}
+
+.nasu-tray-drag-ghost {
+  background-color: rgba(20, 22, 28, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-radius: 9px;
+  padding: 4px 10px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.nasu-download-row {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+  padding: 5px 8px;
+  spacing: 7px;
+}
+
+.nasu-download-row--active {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.20);
+}
+
+.nasu-download-title-row {
+  spacing: 6px;
+}
+
+.nasu-download-progress-ring {
+  min-width: 20px;
+  min-height: 20px;
+}
+
+.nasu-download-shimmer-bar {
+  margin-top: 2px;
 }
 
 .nasu-timer-ruler {

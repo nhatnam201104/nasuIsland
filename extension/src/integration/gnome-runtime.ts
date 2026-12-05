@@ -65,6 +65,7 @@ export interface GnomeClutterLike {
     readonly MOTION?: number;
     readonly KEY_PRESS?: number;
     readonly BUTTON_PRESS?: number;
+    readonly BUTTON_RELEASE?: number;
     readonly SCROLL?: number;
   };
   readonly ScrollDirection?: {
@@ -76,6 +77,10 @@ export interface GnomeClutterLike {
   readonly AnimationMode?: GjsClutterAnimationModeLike;
   readonly ActorAlign?: GjsClutterActorAlignLike;
   readonly KEY_Escape?: number;
+  readonly KEY_Left?: number;
+  readonly KEY_Right?: number;
+  readonly KEY_Delete?: number;
+  readonly KEY_BackSpace?: number;
   readonly EVENT_STOP?: boolean;
   readonly EVENT_PROPAGATE?: boolean;
 }
@@ -158,6 +163,7 @@ export interface GnomeRuntimeModules extends GjsShellRuntimeModules {
     readonly panel?: GnomePanelLike | null;
     readonly overview?: GnomeOverviewLike | null;
     readonly wm?: GnomeWmLike | null;
+    readonly xdndHandler?: Partial<SignalTarget> | null;
   };
   readonly Clutter?: GnomeClutterLike;
   readonly Meta?: GnomeMetaLike;
@@ -202,6 +208,7 @@ interface SavedPanelState {
 const DEFAULT_CLUTTER_MOTION = 3;
 const DEFAULT_CLUTTER_KEY_PRESS = 1;
 const DEFAULT_CLUTTER_BUTTON_PRESS = 6;
+const DEFAULT_CLUTTER_BUTTON_RELEASE = 7;
 const DEFAULT_CLUTTER_SCROLL = 8;
 const DEFAULT_KEY_ESCAPE = 0xff1b;
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
@@ -428,6 +435,7 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
         ...(mainMod.panel !== undefined ? { panel: mainMod.panel } : {}),
         ...(mainMod.overview !== undefined ? { overview: mainMod.overview } : {}),
         ...(mainMod.wm !== undefined ? { wm: mainMod.wm } : {}),
+        ...(mainMod.xdndHandler !== undefined ? { xdndHandler: mainMod.xdndHandler } : {}),
       },
       ...(clutterMod ? { Clutter: clutterMod } : {}),
       ...(metaMod ? { Meta: metaMod } : {}),
@@ -509,6 +517,7 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
   let attachContext: GnomeRuntimeAttachContext | null = null;
   let savedPanelTargets: readonly SavedPanelState[] = [];
   let currentNookBounds: SeamlessBarSlotLayout | null = null;
+  let externalFileDragActive = false;
   let keybindingRegistered = false;
   let attached = false;
   let disposed = false;
@@ -655,6 +664,56 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         attachContext?.coordinator.requestRender();
       }
     },
+    onBeginWidgetDrag: (widgetId) => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.beginDrag(widgetId);
+        attachContext?.coordinator.requestRender();
+      }
+    },
+    onHoverWidgetDragTarget: (targetIndex) => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.setProposedDragIndex(targetIndex);
+        attachContext?.coordinator.requestRender();
+      }
+    },
+    onCommitWidgetDrop: (targetIndex) => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.commitDropAt(targetIndex);
+        attachContext?.coordinator.requestRender();
+      }
+    },
+    onCancelWidgetDrag: () => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.cancelDrag();
+        attachContext?.coordinator.requestRender();
+      }
+    },
+    onTopEdgeFileDragOver: (active) => {
+      if (disposed || !attachContext) {
+        return;
+      }
+      if (active) {
+        attachContext.coordinator.cancelHoverLeaveCollapse();
+        if (attachContext.coordinator.nook.getMode() !== 'tray') {
+          attachContext.coordinator.setNookMode('tray');
+        }
+      }
+      attachContext.widgetProvider?.getFileTrayView()?.onDragOverChange(active);
+      attachContext.coordinator.requestRender();
+    },
+    onTopEdgeFileDrop: (paths) => {
+      if (disposed || !attachContext || paths.length === 0) {
+        return;
+      }
+      attachContext.coordinator.cancelHoverLeaveCollapse();
+      if (attachContext.coordinator.nook.getMode() !== 'tray') {
+        attachContext.coordinator.setNookMode('tray');
+      }
+      const trayView = attachContext.widgetProvider?.getFileTrayView();
+      trayView?.onDragOverChange(false);
+      trayView?.onDropFiles(paths);
+      attachContext.coordinator.requestRender();
+    },
     onCloseNook: () => {
       if (!disposed) {
         attachContext?.coordinator.closeNook('close-button');
@@ -730,6 +789,8 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     const keyPressType = modules.Clutter?.EventType?.KEY_PRESS ?? DEFAULT_CLUTTER_KEY_PRESS;
     const buttonPressType =
       modules.Clutter?.EventType?.BUTTON_PRESS ?? DEFAULT_CLUTTER_BUTTON_PRESS;
+    const buttonReleaseType =
+      modules.Clutter?.EventType?.BUTTON_RELEASE ?? DEFAULT_CLUTTER_BUTTON_RELEASE;
     const scrollType = modules.Clutter?.EventType?.SCROLL ?? DEFAULT_CLUTTER_SCROLL;
     const keyEscape = modules.Clutter?.KEY_Escape ?? DEFAULT_KEY_ESCAPE;
 
@@ -744,6 +805,27 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         return propagate;
       }
       const [pointerX, pointerY] = coords;
+      if (externalFileDragActive) {
+        const nearTopEdge = coordinator.getMonitorLayouts().some((layout) => {
+          const topY = layout.monitor.y;
+          const edgeHeight = layout.barBounds.height + 16;
+          return (
+            pointerX >= layout.monitor.x &&
+            pointerX <= layout.monitor.x + layout.monitor.width &&
+            pointerY >= topY &&
+            pointerY <= topY + edgeHeight
+          );
+        });
+        if (nearTopEdge) {
+          coordinator.cancelHoverLeaveCollapse();
+          if (coordinator.nook.getMode() !== 'tray') {
+            coordinator.setNookMode('tray');
+          }
+          attachContext.widgetProvider?.getFileTrayView()?.onDragOverChange(true);
+          coordinator.requestRender();
+          return propagate;
+        }
+      }
       if (coordinator.nook.isOpen()) {
         const insideNook = pointInBounds(pointerX, pointerY, currentNookBounds);
         const insideBridge = pointInNookBridge(pointerX, pointerY, currentNookBounds);
@@ -804,6 +886,19 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         .some((layout) => pointInBounds(clickX, clickY, layout.barBounds));
       if (!insideNook && !insideAnyBar) {
         coordinator.handleOutsideClick();
+      }
+      return propagate;
+    }
+
+    if (eventType === buttonReleaseType) {
+      const gridSnap = coordinator.nook.getSnapshot().grid;
+      if (gridSnap.editMode && gridSnap.draggingId !== null) {
+        if (gridSnap.proposedIndex !== null && gridSnap.proposedIndex !== undefined) {
+          coordinator.nook.commitDropAt(gridSnap.proposedIndex);
+        } else {
+          coordinator.nook.cancelDrag();
+        }
+        coordinator.requestRender();
       }
       return propagate;
     }
@@ -923,6 +1018,27 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
       if (stage && isSignalTarget(stage)) {
         bridgeScope.connectSignal(stage, 'captured-event', handleStageEvent);
       }
+
+      // 4b. Observe GNOME Shell Main.xdndHandler (when available) so dragging external files
+      // near the top edge auto-opens File Tray in dragActive state with 0 leaks on disable().
+      const xdndHandler = modules.Main.xdndHandler;
+      if (xdndHandler && isSignalTarget(xdndHandler)) {
+        bridgeScope.connectSignal(xdndHandler, 'drag-begin', () => {
+          if (!disposed) {
+            externalFileDragActive = true;
+          }
+        });
+        bridgeScope.connectSignal(xdndHandler, 'drag-end', () => {
+          externalFileDragActive = false;
+          if (!disposed) {
+            attachContext?.widgetProvider?.getFileTrayView()?.onDragOverChange(false);
+            context.coordinator.requestRender();
+          }
+        });
+      }
+      bridgeScope.onDispose(() => {
+        externalFileDragActive = false;
+      });
 
       // 5. Auto-close Nook, track fullscreen auto-hide, and refresh focused app label when focus changes.
       const display = modules.global?.display;

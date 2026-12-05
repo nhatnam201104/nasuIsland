@@ -138,3 +138,61 @@ test('NookGrid Edit Mode: drag-reorder and show/hide widgets update settings and
   scope.dispose();
   assert.equal(scope.activeCount, 0);
 });
+
+test('NookGrid Edit Mode (#3): drag placeholder preview, catalog drag-to-grid insertion at index, and cancelDrag', () => {
+  const scope = new LifecycleScope();
+  const bus = new SimpleIslandStateBus(DEFAULT_SETTINGS_SNAPSHOT);
+  const ipc = scope.track(createIpcClientHandle());
+  const registry = scope.track(new WidgetRegistry());
+  registerDefaultWidgets(registry);
+
+  const coordinator = scope.track(
+    createShellCoordinator({
+      scope,
+      bus,
+      ipc,
+      registry,
+      translate: (k) => k,
+      osdManager: null,
+      autoConnectIpc: false,
+    }),
+  );
+  coordinator.start();
+
+  assert.equal(coordinator.nook.setEditMode(true), true);
+
+  // 1. Pick up 'pulse' (index 3) and hover target slot 0 -> placeholder previews without mutating order yet
+  assert.equal(coordinator.nook.beginDrag('pulse'), true);
+  assert.equal(coordinator.nook.getSnapshot().grid.dragSource, 'nook');
+  assert.equal(coordinator.nook.setProposedDragIndex(0), true);
+  assert.equal(coordinator.nook.getSnapshot().grid.proposedIndex, 0);
+  assert.equal(coordinator.nook.getSnapshot().grid.enabledIds[0], 'media');
+
+  // Commit drop at 0 -> moves 'pulse' to slot 0 and syncs settings/registry
+  const afterReorder = coordinator.nook.commitDropAt(0);
+  assert.equal(afterReorder[0], 'pulse');
+  assert.equal(coordinator.nook.getSnapshot().grid.draggingId, null);
+  assert.equal(coordinator.nook.getSnapshot().grid.proposedIndex, null);
+  assert.deepEqual(bus.getSnapshot().settings.nookWidgets, afterReorder);
+
+  // 2. Drag hidden 'timer' from Catalog and drop at slot 1 -> enables and inserts at index 1
+  assert.equal(coordinator.nook.beginDrag('timer'), true);
+  assert.equal(coordinator.nook.getSnapshot().grid.dragSource, 'catalog');
+  assert.equal(coordinator.nook.setProposedDragIndex(1), true);
+  const afterCatalogDrop = coordinator.nook.commitDropAt(1);
+  assert.equal(afterCatalogDrop[1], 'timer');
+  assert.equal(afterCatalogDrop.length, 7);
+  assert.deepEqual(registry.getMountedIds(), afterCatalogDrop);
+
+  // 3. Cancel drag clears state without altering order
+  assert.equal(coordinator.nook.beginDrag('media'), true);
+  assert.equal(coordinator.nook.setProposedDragIndex(4), true);
+  coordinator.nook.cancelDrag();
+  assert.equal(coordinator.nook.getSnapshot().grid.draggingId, null);
+  assert.equal(coordinator.nook.getSnapshot().grid.dragSource, null);
+  assert.equal(coordinator.nook.getSnapshot().grid.proposedIndex, null);
+  assert.deepEqual(coordinator.nook.getSnapshot().grid.enabledIds, afterCatalogDrop);
+
+  scope.dispose();
+  assert.equal(scope.activeCount, 0);
+});

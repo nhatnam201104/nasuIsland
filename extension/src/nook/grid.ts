@@ -14,12 +14,16 @@ export interface NookGridItem {
   readonly mounted: boolean;
 }
 
+export type NookDragSource = 'nook' | 'catalog';
+
 export interface NookGridSnapshot {
   readonly editMode: boolean;
   readonly columns: number;
   readonly items: readonly NookGridItem[];
   readonly enabledIds: readonly string[];
   readonly draggingId: string | null;
+  readonly dragSource?: NookDragSource | null;
+  readonly proposedIndex?: number | null;
 }
 
 interface InternalGridEntry {
@@ -35,7 +39,10 @@ export interface NookGrid extends Disposable {
   setEditMode(enabled: boolean): boolean;
   toggleEditMode(): boolean;
   beginDrag(widgetId: string): boolean;
+  setProposedDragIndex(targetIndex: number | null): boolean;
   moveDragTo(targetIndex: number): boolean;
+  commitDropAt(targetIndex: number): readonly string[];
+  cancelDrag(): void;
   endDrag(): readonly string[];
   reorder(fromIndex: number, toIndex: number): readonly string[];
   moveWidget(widgetId: string, toIndex: number): readonly string[];
@@ -60,7 +67,33 @@ export function createNookGrid(
   let entries: InternalGridEntry[] = [];
   let editMode = false;
   let draggingId: string | null = null;
+  let dragSource: NookDragSource | null = null;
+  let proposedIndex: number | null = null;
   let disposed = false;
+
+  const clearDragState = (): void => {
+    draggingId = null;
+    dragSource = null;
+    proposedIndex = null;
+  };
+
+  const resolveRawIndexForVisibleSlot = (visibleTargetIndex: number): number => {
+    const visibleIndices: number[] = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      if (entries[i]?.visible) {
+        visibleIndices.push(i);
+      }
+    }
+    if (visibleIndices.length === 0) {
+      return 0;
+    }
+    const clampedSlot = Math.max(0, Math.min(visibleIndices.length, Math.trunc(visibleTargetIndex)));
+    if (clampedSlot >= visibleIndices.length) {
+      const lastVisibleIdx = visibleIndices[visibleIndices.length - 1] ?? 0;
+      return lastVisibleIdx + 1;
+    }
+    return visibleIndices[clampedSlot] ?? 0;
+  };
 
   const buildSnapshot = (): NookGridSnapshot => {
     const mountedSet = new Set(registry.getMountedIds());
@@ -99,6 +132,8 @@ export function createNookGrid(
       items,
       enabledIds,
       draggingId,
+      dragSource,
+      proposedIndex,
     };
   };
 
@@ -161,7 +196,7 @@ export function createNookGrid(
 
       entries = nextEntries;
       if (draggingId && !seen.has(draggingId)) {
-        draggingId = null;
+        clearDragState();
       }
       return emitSnapshot();
     },
@@ -187,7 +222,7 @@ export function createNookGrid(
       }
       editMode = enabled;
       if (!editMode) {
-        draggingId = null;
+        clearDragState();
       }
       emitSnapshot();
       return editMode;
@@ -201,11 +236,32 @@ export function createNookGrid(
       if (disposed || !editMode) {
         return false;
       }
-      const exists = entries.some((entry) => entry.id === widgetId);
-      if (!exists) {
+      const targetEntry = entries.find((entry) => entry.id === widgetId);
+      if (!targetEntry) {
         return false;
       }
+      const visibleIds = entries.filter((entry) => entry.visible).map((entry) => entry.id);
       draggingId = widgetId;
+      dragSource = targetEntry.visible ? 'nook' : 'catalog';
+      proposedIndex = targetEntry.visible
+        ? Math.max(0, visibleIds.indexOf(widgetId))
+        : visibleIds.length;
+      emitSnapshot();
+      return true;
+    },
+
+    setProposedDragIndex(targetIndex: number | null): boolean {
+      if (disposed || !editMode || draggingId === null) {
+        return false;
+      }
+      const visibleCount = entries.filter((entry) => entry.visible).length;
+      const maxSlot = dragSource === 'catalog' ? visibleCount : Math.max(0, visibleCount - 1);
+      const nextProposed =
+        targetIndex === null ? null : Math.max(0, Math.min(maxSlot, Math.trunc(targetIndex)));
+      if (proposedIndex === nextProposed) {
+        return false;
+      }
+      proposedIndex = nextProposed;
       emitSnapshot();
       return true;
     },
@@ -216,20 +272,52 @@ export function createNookGrid(
       }
       const currentIndex = entries.findIndex((entry) => entry.id === draggingId);
       if (currentIndex === -1) {
-        draggingId = null;
+        clearDragState();
         return false;
       }
       const clampedTarget = clampIndex(targetIndex, entries.length);
+      proposedIndex = clampedTarget;
       if (currentIndex === clampedTarget) {
+        emitSnapshot();
         return false;
       }
       reorderInternal(currentIndex, clampedTarget);
       return true;
     },
 
+    commitDropAt(targetIndex: number): readonly string[] {
+      if (disposed || !editMode || draggingId === null) {
+        return buildSnapshot().enabledIds;
+      }
+      const activeId = draggingId;
+      const activeSource = dragSource;
+      const fromIndex = entries.findIndex((entry) => entry.id === activeId);
+      clearDragState();
+      if (fromIndex === -1) {
+        return emitSnapshot().enabledIds;
+      }
+      const [moved] = entries.splice(fromIndex, 1);
+      if (!moved) {
+        return emitSnapshot().enabledIds;
+      }
+      if (activeSource === 'catalog') {
+        moved.visible = true;
+      }
+      const rawInsertIdx = resolveRawIndexForVisibleSlot(targetIndex);
+      entries.splice(Math.max(0, Math.min(entries.length, rawInsertIdx)), 0, moved);
+      return emitSnapshot().enabledIds;
+    },
+
+    cancelDrag(): void {
+      if (draggingId !== null || proposedIndex !== null) {
+        clearDragState();
+        emitSnapshot();
+      }
+    },
+
     endDrag(): readonly string[] {
       if (draggingId !== null) {
-        draggingId = null;
+        clearDragState();
         return emitSnapshot().enabledIds;
       }
       return buildSnapshot().enabledIds;
@@ -293,7 +381,7 @@ export function createNookGrid(
       }
       disposed = true;
       editMode = false;
-      draggingId = null;
+      clearDragState();
       entries = [];
       listeners.clear();
     },

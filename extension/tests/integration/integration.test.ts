@@ -9,6 +9,7 @@ import {
   decodeNdjsonLine,
   encodeNdjsonLine,
   IPC_PROTOCOL_VERSION,
+  type DownloadItem,
   type IpcEvent,
   type IpcRequest,
   type IpcResponse,
@@ -45,6 +46,7 @@ import {
   downsampleFftBands,
   parseDroppedUriList,
   resolveCompactNookColumnIds,
+  resolveFileTypeIconName,
   sanitizeLocalArtUrl,
   type GjsActorLike,
   type GjsCairoContextLike,
@@ -3127,4 +3129,429 @@ test('PR #8 P2/4 (#2/#7/#8/#10/#11): in-place FFT/position/pulse/timer updates (
   app.dispose();
   assert.equal(app.scope.activeCount, 0);
   assert.equal(chromeActors.size, 0);
+});
+
+test('PR #8 P3/4 (#3/#9): direct drag-drop Edit Mode + live previews + placeholder + Catalog sync, and top-edge File Tray DND + visual chips + Cairo Downloads ring/shimmer', async () => {
+  assert.equal(resolveFileTypeIconName('design-spec.pdf'), 'x-office-document-symbolic');
+  assert.equal(resolveFileTypeIconName('ubuntu-26.04.iso'), 'package-x-generic-symbolic');
+  assert.equal(resolveFileTypeIconName('cover.png'), 'image-x-generic-symbolic');
+  assert.equal(resolveFileTypeIconName('track.flac'), 'audio-x-generic-symbolic');
+  assert.equal(resolveFileTypeIconName('demo.mp4'), 'video-x-generic-symbolic');
+
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'en');
+
+  const stageSignals = new FakeSignalEmitter();
+  const xdndSignals = new FakeSignalEmitter();
+  const chromeActors = new Set<FakeP3Actor>();
+  let gridRemoveAllChildrenCalls = 0;
+  let cairoRingDraws = 0;
+  let cairoShimmerDraws = 0;
+
+  class FakeP3Actor extends FakeSignalEmitter implements GjsActorLike {
+    public style_class = '';
+    public visible = true;
+    public text = '';
+    public label = '';
+    public icon_name = '';
+    public accessible_name = '';
+    public style = '';
+    public reactive = false;
+    public hover = false;
+    public can_focus = false;
+    public opacity = 255;
+    public scale_x = 1;
+    public scale_y = 1;
+    public translation_x = 0;
+    public translation_y = 0;
+    public width = 0;
+    public height = 0;
+    public _delegate?: unknown;
+    public readonly children: FakeP3Actor[] = [];
+
+    public constructor(params?: Record<string, unknown>) {
+      super();
+      if (params) {
+        if (typeof params.style_class === 'string') {
+          this.style_class = params.style_class;
+        }
+        if (typeof params.text === 'string') {
+          this.text = params.text;
+        }
+        if (typeof params.label === 'string') {
+          this.label = params.label;
+        }
+        if (typeof params.icon_name === 'string') {
+          this.icon_name = params.icon_name;
+        }
+        if (typeof params.accessible_name === 'string') {
+          this.accessible_name = params.accessible_name;
+        }
+        if (typeof params.reactive === 'boolean') {
+          this.reactive = params.reactive;
+        }
+        if (typeof params.can_focus === 'boolean') {
+          this.can_focus = params.can_focus;
+        }
+      }
+    }
+
+    public set_position(): void {}
+    public set_size(w: number, h: number): void {
+      this.width = w;
+      this.height = h;
+    }
+    public get_size(): readonly [number, number] {
+      return [this.width || 200, this.height || 24];
+    }
+    public get_surface_size(): readonly [number, number] {
+      return [this.width || 20, this.height || 20];
+    }
+    public get_context(): GjsCairoContextLike {
+      const styleClass = this.style_class;
+      return {
+        setSourceRGBA(): void {},
+        setLineWidth(): void {},
+        setLineCap(): void {},
+        moveTo(): void {},
+        lineTo(): void {},
+        arc(): void {
+          if (styleClass.includes('nasu-download-progress-ring')) {
+            cairoRingDraws += 1;
+          }
+        },
+        rectangle(): void {},
+        closePath(): void {},
+        stroke(): void {
+          if (styleClass.includes('nasu-download-shimmer-bar')) {
+            cairoShimmerDraws += 1;
+          }
+        },
+        fill(): void {},
+        $dispose(): void {},
+      };
+    }
+    public queue_repaint(): void {
+      this.emit('repaint', this);
+    }
+    public set_child(child: GjsActorLike | null): void {
+      this.children.length = 0;
+      if (child) {
+        this.children.push(child as FakeP3Actor);
+      }
+    }
+    public add_child(child: GjsActorLike): void {
+      this.children.push(child as FakeP3Actor);
+    }
+    public remove_all_children(): void {
+      if (this.style_class.includes('nasu-nook-grid')) {
+        gridRemoveAllChildrenCalls += 1;
+      }
+      this.children.length = 0;
+    }
+    public get_children(): readonly GjsActorLike[] {
+      return [...this.children];
+    }
+    public destroy(): void {
+      this.children.length = 0;
+    }
+  }
+
+  const allNodes = (): FakeP3Actor[] => {
+    const out: FakeP3Actor[] = [];
+    const visit = (node: FakeP3Actor): void => {
+      out.push(node);
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    for (const root of chromeActors) {
+      visit(root);
+    }
+    return out;
+  };
+
+  const modules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: FakeP3Actor as never,
+      Label: FakeP3Actor as never,
+      Button: FakeP3Actor as never,
+      Icon: FakeP3Actor as never,
+      ScrollView: FakeP3Actor as never,
+      DrawingArea: FakeP3Actor as never,
+      PolicyType: { AUTOMATIC: 1, NEVER: 2 },
+    },
+    Main: {
+      layoutManager: {
+        monitors: [{ index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080 }],
+        primaryIndex: 0,
+        addChrome(actor: unknown): void {
+          chromeActors.add(actor as FakeP3Actor);
+        },
+        removeChrome(actor: unknown): void {
+          chromeActors.delete(actor as FakeP3Actor);
+        },
+      },
+      xdndHandler: xdndSignals,
+    },
+    Clutter: {
+      Orientation: { HORIZONTAL: 0, VERTICAL: 1 },
+      ActorAlign: { FILL: 0, START: 1, CENTER: 2, END: 3 },
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 6, BUTTON_RELEASE: 7, SCROLL: 8 },
+      KEY_Escape: 0xff1b,
+      KEY_Left: 0xff51,
+      KEY_Right: 0xff53,
+      KEY_Delete: 0xffff,
+      KEY_BackSpace: 0xff08,
+      EVENT_STOP: true,
+      EVENT_PROPAGATE: false,
+    },
+    global: {
+      stage: stageSignals,
+    },
+    hasShellGlobal: true,
+  };
+
+  let downloadsList: DownloadItem[] = [];
+  const daemonPush: { emit: ((event: IpcEvent) => void) | null } = { emit: null };
+  const transport: IpcTransport = {
+    async connect(_socketPath: string, callbacks: IpcTransportCallbacks): Promise<IpcTransportConnection> {
+      let open = true;
+      daemonPush.emit = (event: IpcEvent): void => {
+        if (open) {
+          callbacks.onData(encodeNdjsonLine(event));
+        }
+      };
+      return {
+        write(data: string): void {
+          for (const line of data.split('\n').filter((l) => l.trim().length > 0)) {
+            const msg = decodeNdjsonLine(line) as IpcRequest;
+            let result: Record<string, unknown> = {};
+            if (msg.method === 'downloads.list') {
+              result = { items: downloadsList };
+            } else if (msg.method === 'media.listPlayers') {
+              result = { players: [] };
+            } else if (msg.method === 'pulse.getSnapshot') {
+              result = {
+                timestampMs: 1_700_000_000,
+                cpuPercent: 28,
+                ramUsedMb: 6144,
+                ramTotalMb: 16384,
+                gpuPercent: 14,
+                netRxBps: 1024,
+                netTxBps: 512,
+              };
+            } else if (msg.method === 'audio.listStreams') {
+              result = { streams: [] };
+            } else if (msg.method === 'audio.listOutputs') {
+              result = { outputs: [] };
+            } else if (msg.method === 'bluetooth.listDevices') {
+              result = { devices: [] };
+            } else if (msg.method === 'battery.getState') {
+              result = { percentage: 80, state: 'discharging', lowSticky: false };
+            }
+            callbacks.onData(
+              encodeNdjsonLine({
+                protocolVersion: IPC_PROTOCOL_VERSION,
+                kind: 'response',
+                id: msg.id,
+                ok: true,
+                result,
+              } as IpcResponse),
+            );
+          }
+        },
+        get isOpen(): boolean {
+          return open;
+        },
+        dispose(): void {
+          open = false;
+        },
+      };
+    },
+  };
+
+  const ipc = createIpcClientHandle({ transport });
+  const bridge = createGnomeRuntimeBridge(modules);
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    ipc,
+    runtimeBridge: bridge,
+    downloadsDirPath: '/home/nhatnam/Downloads',
+    readFileSize: (p) => (p.endsWith('design-spec.pdf') ? 12_800 : 4096),
+    autoConnectIpc: true,
+  });
+  app.start();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // === Part A: #3 Direct Drag-Drop Edit Mode + Real Previews + Placeholder + Widget Catalog ===
+  app.coordinator.setNookMode('nook');
+  const editBtn = allNodes().find((n) => n.style_class.includes('nasu-nook-edit-btn'));
+  assert.ok(editBtn);
+  editBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isEditMode(), true);
+
+  const hasClass = (node: FakeP3Actor, cls: string): boolean =>
+    node.style_class.split(/\s+/).includes(cls);
+
+  // Real widget previews rendered inside draggable slots (no old ◀ ▶ buttons, no #1..#6 dry labels)
+  const slots = allNodes().filter((n) => hasClass(n, 'nasu-edit-slot'));
+  assert.equal(slots.length, 6);
+  assert.ok(allNodes().some((n) => hasClass(n, 'nasu-edit-widget-preview')));
+  assert.equal(allNodes().some((n) => hasClass(n, 'nasu-edit-move-btn')), false);
+  assert.equal(allNodes().some((n) => n.text.startsWith('#1 ')), false);
+
+  // Catalog drawer below Nook displays hidden 'timer' widget with description and icon
+  assert.ok(allNodes().some((n) => hasClass(n, 'nasu-edit-catalog')));
+  assert.ok(allNodes().some((n) => hasClass(n, 'nasu-edit-catalog-title') && n.text === 'Widget Catalog'));
+  assert.ok(allNodes().some((n) => hasClass(n, 'nasu-edit-catalog-name') && n.text === 'Timer & Pomodoro'));
+
+  // Pick up 'pulse' (index 3) -> lifted state (translation_y = -3), hover index 0 -> dashed placeholder appears BEFORE release!
+  const pulseSlot = slots[3];
+  assert.ok(pulseSlot);
+  pulseSlot.emit('button-press-event', { get_button: () => 1 });
+  assert.equal(app.coordinator.nook.getSnapshot().grid.draggingId, 'pulse');
+  const liftedSlot = allNodes().find((n) => hasClass(n, 'nasu-edit-slot--dragging'));
+  assert.ok(liftedSlot && liftedSlot.translation_y === -3);
+
+  const firstSlot = allNodes().filter((n) => hasClass(n, 'nasu-edit-slot'))[0];
+  assert.ok(firstSlot);
+  firstSlot.emit('enter-event');
+  assert.equal(app.coordinator.nook.getSnapshot().grid.proposedIndex, 0);
+  const placeholder = allNodes().find((n) => hasClass(n, 'nasu-edit-placeholder'));
+  assert.ok(placeholder, 'Dashed drop placeholder must appear before drop release');
+
+  // Drop on placeholder -> commits reorder and syncs GSettings nook-widgets immediately
+  placeholder.emit('button-release-event');
+  assert.equal(app.coordinator.nook.getSnapshot().grid.draggingId, null);
+  assert.equal(settings.get_strv(GSETTINGS_SCHEMA_KEYS.nookWidgets)[0], 'pulse');
+
+  // Drag 'timer' from Catalog -> placeholder appears in top grid -> drop via DND delegate inserts at index 1
+  const timerCatalogBtn = allNodes().find((n) => hasClass(n, 'nasu-edit-catalog-card'));
+  assert.ok(timerCatalogBtn);
+  timerCatalogBtn.emit('button-press-event', { get_button: () => 1 });
+  timerCatalogBtn.emit('motion-event');
+  assert.equal(app.coordinator.nook.getSnapshot().grid.draggingId, 'timer');
+  assert.equal(app.coordinator.nook.getSnapshot().grid.dragSource, 'catalog');
+  assert.ok(allNodes().some((n) => hasClass(n, 'nasu-edit-placeholder')));
+
+  const secondSlot = allNodes().filter((n) => hasClass(n, 'nasu-edit-slot'))[1];
+  assert.ok(secondSlot && typeof secondSlot._delegate === 'object');
+  const slotDelegate = secondSlot._delegate as { acceptDrop: (src: unknown) => boolean };
+  assert.equal(slotDelegate.acceptDrop({ widgetId: 'timer', source: 'catalog' }), true);
+  assert.equal(settings.get_strv(GSETTINGS_SCHEMA_KEYS.nookWidgets)[1], 'timer');
+
+  // Click red '−' button removes widget and puts it into Catalog below
+  const removeBtns = allNodes().filter((n) => n.style_class.includes('nasu-edit-remove-btn'));
+  assert.equal(removeBtns.length, 7);
+  removeBtns[6]?.emit('clicked');
+  assert.equal(settings.get_strv(GSETTINGS_SCHEMA_KEYS.nookWidgets).length, 6);
+  assert.equal(allNodes().filter((n) => n.style_class.includes('nasu-edit-catalog-card')).length, 1);
+
+  // Close Nook to test top-edge DND auto-open
+  app.coordinator.closeNook('programmatic');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // === Part B: #9 Top-Edge DND Auto-Open File Tray + Visual File Chips + Cairo Downloads Ring/Shimmer ===
+  // 1. Top bar DND handleDragOver automatically opens Nook to 'tray' in dragActive state
+  const topBar = allNodes().find((n) => n.style_class.includes('nasu-top-bar'));
+  assert.ok(topBar && typeof topBar._delegate === 'object');
+  const topBarDelegate = topBar._delegate as {
+    handleDragOver: (src: unknown) => number;
+    acceptDrop: (src: unknown) => boolean;
+  };
+  assert.equal(topBarDelegate.handleDragOver({ uriList: 'file:///tmp/design-spec.pdf' }), 2);
+  assert.equal(app.coordinator.nook.getMode(), 'tray');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-tray-dropzone--active')));
+
+  // 2. Drop file into DropArea -> visual file chip with file-type icon, size, dir & drag-out delegate
+  const dropZone = allNodes().find((n) => n.style_class.includes('nasu-tray-dropzone'));
+  assert.ok(dropZone && typeof dropZone._delegate === 'object');
+  const dropDelegate = dropZone._delegate as { acceptDrop: (src: unknown) => boolean };
+  assert.equal(dropDelegate.acceptDrop({ uriList: 'file:///tmp/design-spec.pdf' }), true);
+
+  const chip = allNodes().find((n) => n.style_class.includes('nasu-tray-file-chip'));
+  assert.ok(chip, 'Visual file chip must be mounted after drop');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-tray-chip-icon') && n.icon_name === 'x-office-document-symbolic'));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-tray-chip-name') && n.text.includes('design-spec.pdf')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-tray-chip-meta') && n.text.includes('12.5 KB')));
+  const chipDelegate = chip._delegate as { uris: readonly string[]; filePath: string };
+  assert.equal(chipDelegate.filePath, '/tmp/design-spec.pdf');
+  assert.deepEqual(chipDelegate.uris, ['file:///tmp/design-spec.pdf']);
+
+  // 3. Main.xdndHandler drag-begin + top-edge pointer motion auto-opens 'tray' in dragActive, drag-end resets it
+  app.coordinator.closeNook('programmatic');
+  xdndSignals.emit('drag-begin');
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.nook.getMode(), 'tray');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-tray-dropzone--active')));
+  xdndSignals.emit('drag-end');
+  assert.equal(allNodes().some((n) => n.style_class.includes('nasu-tray-dropzone--active')), false);
+
+  // 4. Downloads Progress Ring (Cairo) & Monochrome Shimmer Bar + in-place progress update (0 rebuilds) + Live Activity sync
+  cairoRingDraws = 0;
+  cairoShimmerDraws = 0;
+  downloadsList = [
+    {
+      id: 'dl-iso',
+      fileName: 'ubuntu-26.04.iso',
+      path: '/home/nhatnam/Downloads/ubuntu-26.04.iso',
+      bytesReceived: 256 * 1024 * 1024,
+      bytesTotal: 1024 * 1024 * 1024,
+      status: 'active',
+      updatedAtMs: 1_700_000_100,
+    },
+  ];
+  daemonPush.emit?.({
+    protocolVersion: IPC_PROTOCOL_VERSION,
+    kind: 'event',
+    event: 'downloads.update',
+    payload: { items: downloadsList },
+  });
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-download-progress-ring--active')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-download-shimmer-bar--active')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-download-progress-label') && n.text.includes('25%')));
+  assert.ok(cairoRingDraws > 0, 'Cairo DownloadProgressRing must paint arc');
+  assert.ok(cairoShimmerDraws > 0, 'Cairo monochrome shimmer bar must paint');
+  assert.equal(app.coordinator.activities.getSnapshot().active?.kind, 'downloads');
+  assert.equal(app.coordinator.activities.getSnapshot().active?.rightWing.label, '25%');
+
+  const rebuildsBeforeProgressTick = gridRemoveAllChildrenCalls;
+  const ringDrawsBeforeTick = cairoRingDraws;
+  const shimmerDrawsBeforeTick = cairoShimmerDraws;
+  const activeDl = downloadsList[0];
+  assert.ok(activeDl);
+  downloadsList = [
+    {
+      ...activeDl,
+      bytesReceived: 768 * 1024 * 1024,
+      updatedAtMs: 1_700_000_200,
+    },
+  ];
+  daemonPush.emit?.({
+    protocolVersion: IPC_PROTOCOL_VERSION,
+    kind: 'event',
+    event: 'downloads.update',
+    payload: { items: downloadsList },
+  });
+  assert.equal(
+    gridRemoveAllChildrenCalls,
+    rebuildsBeforeProgressTick,
+    'Active download progress ticks must update ring, shimmer, and label IN-PLACE without rebuilding gridBox',
+  );
+  assert.ok(cairoRingDraws > ringDrawsBeforeTick);
+  assert.ok(cairoShimmerDraws > shimmerDrawsBeforeTick);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-download-progress-label') && n.text.includes('75%')));
+  assert.equal(app.coordinator.activities.getSnapshot().active?.rightWing.label, '75%');
+
+  // Cleanup verification: 0 leaks on scope, chrome actors, and xdndHandler signals
+  app.dispose();
+  assert.equal(app.scope.activeCount, 0);
+  assert.equal(chromeActors.size, 0);
+  assert.equal(xdndSignals.activeSignalCount, 0);
 });

@@ -26,6 +26,7 @@ import {
   computeRamPercent,
   createTimerPomodoroWidgetPlugin,
   FILE_TRAY_WIDGET_ID,
+  formatByteCount,
   formatBytesPerSecond,
   LYRICS_WIDGET_ID,
   MEDIA_WIDGET_ID,
@@ -76,6 +77,7 @@ export interface IntegratedNasuIslandAppOptions {
   readonly downloadsDirPath?: string | null;
   readonly readCpuTemperatureC?: () => number | null;
   readonly readDiskUsage?: () => PulseDiskUsage | null;
+  readonly readFileSize?: (filePath: string) => number | null;
   readonly now?: () => number;
   readonly autoConnectIpc?: boolean;
   readonly widgets?: CoreWidgetsOptions;
@@ -878,15 +880,22 @@ export function createIntegratedNasuIslandApp(
       const vm = raw.getViewModel();
       const downloadsDir = options.downloadsDirPath ?? null;
       return {
-        trayItems: vm.trayItems.map((item) => ({
-          id: item.id,
-          name: item.name,
-          path: item.path,
-        })),
+        trayItems: vm.trayItems.map((item) => {
+          const sizeBytes = options.readFileSize?.(item.path) ?? null;
+          return {
+            id: item.id,
+            name: item.name,
+            path: item.path,
+            directoryPath: item.directoryPath,
+            sizeBytes,
+            ...(sizeBytes !== null ? { sizeLabel: formatByteCount(sizeBytes) } : {}),
+          };
+        }),
         downloads: vm.downloads.map((dl) => ({
           id: dl.id,
           fileName: dl.fileName,
           path: dl.path,
+          status: dl.status,
           statusLabel: dl.statusLabel,
           progressRatio: dl.progressRatio,
           progressLabel: dl.progressLabel,

@@ -20,6 +20,7 @@ import {
   createLocalCoverImageActor,
   downsampleFftBands,
   getDedicatedTabWidgetIds,
+  parseDroppedUriList,
   type InteractiveWidgetCardHandle,
   type NookWidgetSurfaceProvider,
   type TrackedActorSignal,
@@ -329,8 +330,13 @@ export interface GjsShellRuntimeModules {
       readonly MOTION?: number;
       readonly KEY_PRESS?: number;
       readonly BUTTON_PRESS?: number;
+      readonly BUTTON_RELEASE?: number;
       readonly SCROLL?: number;
     };
+    readonly KEY_Left?: number;
+    readonly KEY_Right?: number;
+    readonly KEY_Delete?: number;
+    readonly KEY_BackSpace?: number;
     readonly EVENT_STOP?: boolean;
     readonly EVENT_PROPAGATE?: boolean;
   };
@@ -375,6 +381,12 @@ export interface GjsSurfaceAdapterOptions {
   readonly onToggleEditMode?: () => void;
   readonly onToggleWidgetVisible?: (widgetId: string) => void;
   readonly onReorderWidget?: (widgetId: string, toIndex: number) => void;
+  readonly onBeginWidgetDrag?: (widgetId: string) => void;
+  readonly onHoverWidgetDragTarget?: (targetIndex: number | null) => void;
+  readonly onCommitWidgetDrop?: (targetIndex: number) => void;
+  readonly onCancelWidgetDrag?: () => void;
+  readonly onTopEdgeFileDragOver?: (active: boolean) => void;
+  readonly onTopEdgeFileDrop?: (paths: readonly string[]) => void;
   readonly onNookBoundsChange?: (bounds: SeamlessBarSlotLayout | null) => void;
 }
 
@@ -634,9 +646,9 @@ function computeNookPanelHeight(
   if (mode === 'nook') {
     if (editMode) {
       const enabledRows = Math.max(1, Math.ceil(Math.max(1, visibleCount) / 3));
-      const addSection = hiddenCount > 0 ? 52 : 0;
-      desiredHeight = 72 + enabledRows * 74 + addSection;
-      return Math.min(maxPanelHeight, Math.max(230, desiredHeight));
+      const catalogHeight = hiddenCount > 0 ? 116 : 44;
+      desiredHeight = 74 + enabledRows * 124 + catalogHeight;
+      return Math.min(maxPanelHeight, Math.max(308, desiredHeight));
     }
     desiredHeight = hasRichWidgets ? 210 : 188;
     return Math.min(maxPanelHeight, Math.max(185, desiredHeight));
@@ -646,7 +658,7 @@ function computeNookPanelHeight(
   } else if (mode === 'mixer') {
     desiredHeight = 264;
   } else if (mode === 'tray') {
-    desiredHeight = 274;
+    desiredHeight = 292;
   } else if (mode === 'timer') {
     desiredHeight = 272;
   } else if (mode === 'bluetooth') {
@@ -1253,6 +1265,29 @@ export function createGjsShellSurfaceAdapter(
     const signals: TrackedActorSignal[] = [];
     const dynamicSignals: TrackedActorSignal[] = [];
 
+    const attachTopEdgeFileDndDelegate = (target: GjsActorLike): void => {
+      target._delegate = {
+        handleDragOver(source: unknown): number {
+          const paths = parseDroppedUriList(source);
+          if (paths.length === 0) {
+            return 0;
+          }
+          options.onTopEdgeFileDragOver?.(true);
+          return 2;
+        },
+        acceptDrop(source: unknown): boolean {
+          const paths = parseDroppedUriList(source);
+          if (paths.length === 0) {
+            options.onTopEdgeFileDragOver?.(false);
+            return false;
+          }
+          options.onTopEdgeFileDrop?.(paths);
+          return true;
+        },
+      };
+    };
+    attachTopEdgeFileDndDelegate(root);
+
     if (typeof root.connect === 'function' && options.onTopBarPointerLeave) {
       const leaveHandler = options.onTopBarPointerLeave;
       signals.push({
@@ -1443,6 +1478,7 @@ export function createGjsShellSurfaceAdapter(
       islandCore = islandInner;
       islandCore.style_class = 'nasu-island-core';
     }
+    attachTopEdgeFileDndDelegate(islandCore);
 
     if (notchEarLeft) {
       notchGroup.add_child?.(notchEarLeft);
@@ -2212,6 +2248,24 @@ export function createGjsShellSurfaceAdapter(
       can_focus: false,
     });
     root.clip_to_allocation = true;
+    root._delegate = {
+      handleDragOver(source: unknown): number {
+        const paths = parseDroppedUriList(source);
+        if (paths.length === 0) {
+          return 0;
+        }
+        options.onTopEdgeFileDragOver?.(true);
+        return 2;
+      },
+      acceptDrop(source: unknown): boolean {
+        const paths = parseDroppedUriList(source);
+        if (paths.length === 0) {
+          return false;
+        }
+        options.onTopEdgeFileDrop?.(paths);
+        return true;
+      },
+    };
 
     // Specular top-rim highlight bar (WP-1, Aesthetic v3 neutral light edge)
     const topRim = new modules.St.BoxLayout({
@@ -2502,6 +2556,7 @@ export function createGjsShellSurfaceAdapter(
   const renderNookPanel = (state: ShellRenderState): void => {
     const LabelCtor = modules.St.Label;
     const ButtonCtor = modules.St.Button;
+    const IconCtor = modules.St.Icon;
     if (state.fullscreenHidden) {
       destroyNookPanelImmediate();
       return;
@@ -2653,7 +2708,7 @@ export function createGjsShellSurfaceAdapter(
         const itemsSig = state.nook.grid.items
           .map((item) => `${item.id}:${item.visible ? 1 : 0}:${item.mounted ? 1 : 0}`)
           .join(',');
-        return `edit|${panelWidth}|${langSig}|${state.nook.grid.draggingId ?? ''}|${itemsSig}`;
+        return `edit|${panelWidth}|${langSig}|${state.nook.grid.draggingId ?? ''}|${state.nook.grid.dragSource ?? ''}|${state.nook.grid.proposedIndex ?? ''}|${itemsSig}`;
       }
 
       const activeIds =
@@ -2735,9 +2790,11 @@ export function createGjsShellSurfaceAdapter(
           if (!ft) {
             parts.push('tray:null');
           } else {
-            const tSig = ft.trayItems.map((i) => `${i.id}:${i.name}`).join(',');
+            const tSig = ft.trayItems
+              .map((i) => `${i.id}:${i.name}:${i.sizeLabel ?? ''}`)
+              .join(',');
             const dSig = ft.downloads
-              .map((d) => `${d.id}:${d.fileName}:${d.statusLabel}:${d.progressLabel}`)
+              .map((d) => `${d.id}:${d.fileName}:${d.status ?? ''}`)
               .join(',');
             parts.push(`tray:${ft.isDragOver ? 1 : 0}|${tSig}|${dSig}`);
           }
@@ -2852,36 +2909,195 @@ export function createGjsShellSurfaceAdapter(
       };
 
       if (currentMode === 'nook' && isEditMode) {
-        // WP-7: Direct Nook Edit Mode (red remove badges, left/right reorder buttons, dashed + Add slots)
-        for (let i = 0; i < enabledItems.length; i += 3) {
-          const chunk = enabledItems.slice(i, i + 3);
+        // #3: NotchNook & v3 direct drag-and-drop Edit Mode with real widget previews,
+        // red circular '−' remove badges, lifted drag state, dashed drop placeholder,
+        // and Widget Catalog drawer below the Nook grid.
+        const EDIT_WIDGET_META: Readonly<
+          Record<string, { readonly icon: string; readonly descKey: string }>
+        > = {
+          media: { icon: 'audio-x-generic-symbolic', descKey: 'Media & FFT controls' },
+          pulse: {
+            icon: 'utilities-system-monitor-symbolic',
+            descKey: 'CPU, RAM, GPU & network telemetry',
+          },
+          timer: { icon: 'alarm-symbolic', descKey: 'Quick timer & Pomodoro ruler' },
+          'volume-mixer': {
+            icon: 'audio-volume-high-symbolic',
+            descKey: 'Per-app volume (0–200%) & outputs',
+          },
+          downloads: {
+            icon: 'folder-download-symbolic',
+            descKey: 'Drop files, chips & downloads ring',
+          },
+          bluetooth: {
+            icon: 'bluetooth-active-symbolic',
+            descKey: 'Quick Bluetooth device & battery',
+          },
+          lyrics: {
+            icon: 'format-justify-center-symbolic',
+            descKey: 'Synced 3-tier lyrics via LRCLIB',
+          },
+        };
+
+        const parseDraggedWidgetId = (source: unknown): string | null => {
+          if (!source || typeof source !== 'object') {
+            return null;
+          }
+          const raw = (source as { readonly widgetId?: unknown }).widgetId;
+          return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+        };
+
+        const activeDragId = state.nook.grid.draggingId;
+        const activeDragSource = state.nook.grid.dragSource ?? null;
+        const activeProposedIndex = state.nook.grid.proposedIndex ?? null;
+        const stopEvent = modules.Clutter?.EVENT_STOP ?? true;
+        const propagateEvent = modules.Clutter?.EVENT_PROPAGATE ?? false;
+        const keyLeft = modules.Clutter?.KEY_Left ?? 0xff51;
+        const keyRight = modules.Clutter?.KEY_Right ?? 0xff53;
+        const keyDelete = modules.Clutter?.KEY_Delete ?? 0xffff;
+        const keyBackSpace = modules.Clutter?.KEY_BackSpace ?? 0xff08;
+
+        type EditRenderSlot =
+          | { readonly kind: 'widget'; readonly item: (typeof enabledItems)[number]; readonly slotIndex: number }
+          | { readonly kind: 'placeholder'; readonly targetIndex: number };
+
+        const draggedEnabledIdx =
+          activeDragId !== null ? enabledItems.findIndex((entry) => entry.id === activeDragId) : -1;
+        const showPlaceholder =
+          activeDragId !== null &&
+          activeProposedIndex !== null &&
+          (activeDragSource === 'catalog' ||
+            (draggedEnabledIdx >= 0 && activeProposedIndex !== draggedEnabledIdx));
+
+        const renderSlots: EditRenderSlot[] = [];
+        for (let idx = 0; idx < enabledItems.length; idx += 1) {
+          const item = enabledItems[idx];
+          if (!item) {
+            continue;
+          }
+          if (showPlaceholder && activeProposedIndex === idx) {
+            renderSlots.push({ kind: 'placeholder', targetIndex: idx });
+          }
+          renderSlots.push({ kind: 'widget', item, slotIndex: idx });
+        }
+        if (showPlaceholder && activeProposedIndex !== null && activeProposedIndex >= enabledItems.length) {
+          renderSlots.push({ kind: 'placeholder', targetIndex: enabledItems.length });
+        }
+
+        const gridSection = new modules.St.BoxLayout({
+          style_class: 'nasu-edit-grid-section',
+          orientation: verticalOrientation,
+          x_expand: true,
+          can_focus: false,
+        });
+
+        const previewEnv = {
+          modules,
+          translate,
+          signals: panel.bodySignals,
+          expanded: false,
+        };
+
+        for (let i = 0; i < renderSlots.length; i += 3) {
+          const chunk = renderSlots.slice(i, i + 3);
           const row = new modules.St.BoxLayout({
-            style_class: 'nasu-nook-grid-row',
+            style_class: 'nasu-nook-grid-row nasu-edit-grid-row',
             orientation: horizontalOrientation,
             x_expand: true,
             can_focus: false,
           });
-          for (const item of chunk) {
-            const idx = enabledItems.indexOf(item);
-            const editCard = new modules.St.BoxLayout({
-              style_class:
-                state.nook.grid.draggingId === item.id
-                  ? 'nasu-nook-edit-card nasu-nook-widget-card--dragging'
-                  : 'nasu-nook-edit-card',
+
+          for (const slot of chunk) {
+            if (slot.kind === 'placeholder') {
+              const targetIndex = slot.targetIndex;
+              const placeholder = new modules.St.BoxLayout({
+                style_class: 'nasu-edit-placeholder',
+                orientation: verticalOrientation,
+                reactive: true,
+                track_hover: true,
+                x_expand: true,
+                can_focus: false,
+                ...(alignCenter !== undefined ? { x_align: alignCenter, y_align: alignCenter } : {}),
+              });
+              placeholder.add_child?.(
+                new LabelCtor({
+                  style_class: 'nasu-edit-placeholder-label',
+                  text: translate('Drop here'),
+                }),
+              );
+              placeholder._delegate = {
+                handleDragOver(source: unknown): number {
+                  const wid = parseDraggedWidgetId(source);
+                  if (!wid) {
+                    return 0;
+                  }
+                  if (state.nook.grid.draggingId !== wid) {
+                    options.onBeginWidgetDrag?.(wid);
+                  }
+                  options.onHoverWidgetDragTarget?.(targetIndex);
+                  return 2;
+                },
+                acceptDrop(source: unknown): boolean {
+                  const wid = parseDraggedWidgetId(source);
+                  if (!wid) {
+                    return false;
+                  }
+                  if (state.nook.grid.draggingId !== wid) {
+                    options.onBeginWidgetDrag?.(wid);
+                  }
+                  options.onCommitWidgetDrop?.(targetIndex);
+                  return true;
+                },
+              };
+              if (typeof placeholder.connect === 'function') {
+                panel.bodySignals.push({
+                  actor: placeholder,
+                  id: placeholder.connect('button-release-event', () => {
+                    if (activeDragId !== null) {
+                      options.onCommitWidgetDrop?.(targetIndex);
+                      return stopEvent;
+                    }
+                    return propagateEvent;
+                  }),
+                });
+              }
+              row.add_child?.(placeholder);
+              continue;
+            }
+
+            const { item, slotIndex } = slot;
+            const isLifted = activeDragId === item.id;
+            const editSlot = new modules.St.BoxLayout({
+              style_class: isLifted
+                ? 'nasu-nook-edit-card nasu-edit-slot nasu-edit-slot--dragging nasu-nook-widget-card--dragging'
+                : 'nasu-nook-edit-card nasu-edit-slot',
               orientation: verticalOrientation,
+              reactive: true,
+              track_hover: true,
               x_expand: true,
-              can_focus: false,
+              can_focus: true,
+              accessible_name: `${translate(item.titleKey)} — ${translate('Drag to reorder')}`,
             });
+            if (isLifted) {
+              editSlot.translation_y = -3;
+            }
+
             const topBar = new modules.St.BoxLayout({
-              style_class: 'nasu-edit-card-top',
+              style_class: 'nasu-edit-slot-bar nasu-edit-card-top',
               orientation: horizontalOrientation,
               x_expand: true,
               can_focus: false,
               ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
             });
+            topBar.add_child?.(
+              new LabelCtor({
+                style_class: 'nasu-edit-drag-handle',
+                text: '⋮⋮',
+              }),
+            );
             const titleLabel = new LabelCtor({
               style_class: 'nasu-nook-widget-title',
-              text: `#${idx + 1} ${translate(item.titleKey)}`,
+              text: translate(item.titleKey),
               x_expand: true,
             });
             topBar.add_child?.(titleLabel);
@@ -2902,86 +3118,313 @@ export function createGjsShellSurfaceAdapter(
               });
               topBar.add_child?.(removeBtn);
             }
-            editCard.add_child?.(topBar);
+            editSlot.add_child?.(topBar);
 
-            if (ButtonCtor && options.onReorderWidget) {
-              const controls = new modules.St.BoxLayout({
-                style_class: 'nasu-edit-card-controls',
-                orientation: horizontalOrientation,
-                can_focus: false,
-              });
-              const reorderFn = options.onReorderWidget;
-              const widgetId = item.id;
-              const leftBtn = new ButtonCtor({
-                style_class: 'nasu-mini-btn nasu-edit-move-btn',
-                label: '◀',
-                reactive: idx > 0,
-                track_hover: true,
-                can_focus: false,
-                accessible_name: translate('Move left'),
-              });
-              if (idx > 0) {
-                connectBodyButton(leftBtn, () => {
-                  reorderFn(widgetId, idx - 1);
-                });
-              }
-              const rightBtn = new ButtonCtor({
-                style_class: 'nasu-mini-btn nasu-edit-move-btn',
-                label: '▶',
-                reactive: idx < enabledItems.length - 1,
-                track_hover: true,
-                can_focus: false,
-                accessible_name: translate('Move right'),
-              });
-              if (idx < enabledItems.length - 1) {
-                connectBodyButton(rightBtn, () => {
-                  reorderFn(widgetId, idx + 1);
-                });
-              }
-              controls.add_child?.(leftBtn);
-              controls.add_child?.(rightBtn);
-              editCard.add_child?.(controls);
-            }
-            row.add_child?.(editCard);
-          }
-          panel.gridBox.add_child?.(row);
-        }
-
-        if (hiddenItems.length > 0) {
-          const addRow = new modules.St.BoxLayout({
-            style_class: 'nasu-edit-add-row',
-            orientation: horizontalOrientation,
-            x_expand: true,
-            can_focus: false,
-          });
-          for (const hidden of hiddenItems) {
-            const labelText = `${translate('+ Add')} ${translate(hidden.titleKey)}`;
-            if (ButtonCtor && options.onToggleWidgetVisible) {
-              const addBtn = new ButtonCtor({
-                style_class: 'nasu-edit-add-slot',
-                label: labelText,
-                reactive: true,
-                track_hover: true,
-                can_focus: false,
-                x_expand: true,
-              });
-              const toggleFn = options.onToggleWidgetVisible;
-              const widgetId = hidden.id;
-              connectBodyButton(addBtn, () => {
-                toggleFn(widgetId);
-              });
-              addRow.add_child?.(addBtn);
+            // Real widget live preview body (no iOS wiggle, no dry #1..#6 text list)
+            const previewWrap = new modules.St.BoxLayout({
+              style_class: 'nasu-edit-preview-body',
+              orientation: verticalOrientation,
+              reactive: false,
+              x_expand: true,
+              can_focus: false,
+            });
+            const previewHandle = options.widgetProvider
+              ? createInteractiveWidgetCard(
+                  previewEnv,
+                  options.widgetProvider,
+                  item.id,
+                  ['nasu-edit-widget-preview', 'nasu-nook-widget-card--compact', `nasu-nook-col--${item.id}`],
+                )
+              : null;
+            if (previewHandle) {
+              previewHandle.actor.reactive = false;
+              previewWrap.add_child?.(previewHandle.actor);
             } else {
-              addRow.add_child?.(
-                new LabelCtor({
-                  style_class: 'nasu-edit-add-slot',
-                  text: labelText,
-                }),
+              previewWrap.add_child?.(
+                buildFallbackCard(
+                  item.titleKey,
+                  item.id,
+                  item.mounted,
+                  ['nasu-edit-widget-preview', 'nasu-nook-widget-card--compact'],
+                ),
               );
             }
+            editSlot.add_child?.(previewWrap);
+
+            // Direct drag-and-drop & GNOME Shell DND target delegate on each slot
+            const widgetId = item.id;
+            editSlot._delegate = {
+              widgetId,
+              source: 'nook',
+              handleDragOver(source: unknown): number {
+                const draggedId = parseDraggedWidgetId(source);
+                if (!draggedId) {
+                  return 0;
+                }
+                if (state.nook.grid.draggingId !== draggedId) {
+                  options.onBeginWidgetDrag?.(draggedId);
+                }
+                options.onHoverWidgetDragTarget?.(slotIndex);
+                return 2;
+              },
+              acceptDrop(source: unknown): boolean {
+                const draggedId = parseDraggedWidgetId(source);
+                if (!draggedId) {
+                  return false;
+                }
+                if (state.nook.grid.draggingId !== draggedId) {
+                  options.onBeginWidgetDrag?.(draggedId);
+                }
+                options.onCommitWidgetDrop?.(slotIndex);
+                return true;
+              },
+            };
+
+            if (typeof editSlot.connect === 'function') {
+              panel.bodySignals.push({
+                actor: editSlot,
+                id: editSlot.connect('button-press-event', (_actor, rawEvent) => {
+                  const ev = rawEvent as { readonly get_button?: () => number } | null | undefined;
+                  const btn = ev?.get_button?.();
+                  if (typeof btn === 'number' && btn !== 1) {
+                    return propagateEvent;
+                  }
+                  options.onBeginWidgetDrag?.(widgetId);
+                  return stopEvent;
+                }),
+              });
+              panel.bodySignals.push({
+                actor: editSlot,
+                id: editSlot.connect('enter-event', () => {
+                  if (activeDragId !== null && activeDragId !== widgetId) {
+                    options.onHoverWidgetDragTarget?.(slotIndex);
+                  }
+                  return propagateEvent;
+                }),
+              });
+              panel.bodySignals.push({
+                actor: editSlot,
+                id: editSlot.connect('button-release-event', () => {
+                  if (activeDragId !== null) {
+                    options.onCommitWidgetDrop?.(slotIndex);
+                    return stopEvent;
+                  }
+                  return propagateEvent;
+                }),
+              });
+              panel.bodySignals.push({
+                actor: editSlot,
+                id: editSlot.connect('key-press-event', (_actor, rawEvent) => {
+                  const ev = rawEvent as GjsClutterEventLike | null | undefined;
+                  const sym = ev?.get_key_symbol?.();
+                  if (sym === keyLeft && slotIndex > 0) {
+                    options.onReorderWidget?.(widgetId, slotIndex - 1);
+                    return stopEvent;
+                  }
+                  if (sym === keyRight && slotIndex < enabledItems.length - 1) {
+                    options.onReorderWidget?.(widgetId, slotIndex + 1);
+                    return stopEvent;
+                  }
+                  if (sym === keyDelete || sym === keyBackSpace) {
+                    options.onToggleWidgetVisible?.(widgetId);
+                    return stopEvent;
+                  }
+                  return propagateEvent;
+                }),
+              });
+            }
+
+            row.add_child?.(editSlot);
           }
-          panel.gridBox.add_child?.(addRow);
+          gridSection.add_child?.(row);
         }
+        panel.gridBox.add_child?.(gridSection);
+
+        // Widget Catalog drawer below the Nook Grid
+        const catalogSection = new modules.St.BoxLayout({
+          style_class: 'nasu-edit-catalog',
+          orientation: verticalOrientation,
+          x_expand: true,
+          can_focus: false,
+        });
+        const catalogHeader = new modules.St.BoxLayout({
+          style_class: 'nasu-edit-catalog-header',
+          orientation: horizontalOrientation,
+          x_expand: true,
+          can_focus: false,
+          ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+        });
+        if (IconCtor) {
+          catalogHeader.add_child?.(
+            new IconCtor({
+              icon_name: 'view-grid-symbolic',
+              style_class: 'nasu-edit-catalog-icon',
+              icon_size: 13,
+            }),
+          );
+        }
+        catalogHeader.add_child?.(
+          new LabelCtor({
+            style_class: 'nasu-edit-catalog-title',
+            text: translate('Widget Catalog'),
+          }),
+        );
+        catalogHeader.add_child?.(
+          new LabelCtor({
+            style_class: 'nasu-edit-catalog-hint',
+            text:
+              hiddenItems.length > 0
+                ? translate('Drag to grid or click to add')
+                : translate('All widgets are on your Nook'),
+            x_expand: true,
+          }),
+        );
+        catalogSection.add_child?.(catalogHeader);
+
+        if (hiddenItems.length > 0) {
+          for (let cIdx = 0; cIdx < hiddenItems.length; cIdx += 3) {
+            const catalogChunk = hiddenItems.slice(cIdx, cIdx + 3);
+            const catalogRow = new modules.St.BoxLayout({
+              style_class: 'nasu-edit-catalog-row nasu-edit-add-row',
+              orientation: horizontalOrientation,
+              x_expand: true,
+              can_focus: false,
+            });
+            for (const hidden of catalogChunk) {
+              const meta = EDIT_WIDGET_META[hidden.id] ?? {
+                icon: 'list-add-symbolic',
+                descKey: hidden.titleKey,
+              };
+              const isCatalogDragging = activeDragId === hidden.id;
+              const catalogInner = new modules.St.BoxLayout({
+                style_class: 'nasu-edit-catalog-inner',
+                orientation: verticalOrientation,
+                x_expand: true,
+                can_focus: false,
+              });
+              const catalogTop = new modules.St.BoxLayout({
+                style_class: 'nasu-edit-catalog-top',
+                orientation: horizontalOrientation,
+                x_expand: true,
+                can_focus: false,
+                ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+              });
+              if (IconCtor) {
+                catalogTop.add_child?.(
+                  new IconCtor({
+                    icon_name: meta.icon,
+                    style_class: 'nasu-edit-catalog-icon',
+                    icon_size: 14,
+                  }),
+                );
+              }
+              catalogTop.add_child?.(
+                new LabelCtor({
+                  style_class: 'nasu-edit-catalog-name',
+                  text: translate(hidden.titleKey),
+                  x_expand: true,
+                }),
+              );
+              catalogTop.add_child?.(
+                new LabelCtor({
+                  style_class: 'nasu-edit-catalog-plus',
+                  text: '+',
+                }),
+              );
+              catalogInner.add_child?.(catalogTop);
+              catalogInner.add_child?.(
+                new LabelCtor({
+                  style_class: 'nasu-edit-catalog-desc',
+                  text: clampLabelText(translate(meta.descKey), 34),
+                  x_expand: true,
+                }),
+              );
+
+              const catalogCardClasses = isCatalogDragging
+                ? 'nasu-edit-catalog-card nasu-edit-add-slot nasu-edit-catalog-card--dragging'
+                : 'nasu-edit-catalog-card nasu-edit-add-slot';
+
+              const widgetId = hidden.id;
+              if (ButtonCtor) {
+                const catalogBtn = new ButtonCtor({
+                  style_class: catalogCardClasses,
+                  reactive: true,
+                  track_hover: true,
+                  can_focus: true,
+                  x_expand: true,
+                  accessible_name: `${translate('+ Add')} ${translate(hidden.titleKey)}`,
+                });
+                setBinChild(catalogBtn, catalogInner);
+                catalogBtn._delegate = {
+                  widgetId,
+                  source: 'catalog',
+                };
+                if (typeof catalogBtn.connect === 'function') {
+                  let dragPending = false;
+                  let dragStarted = false;
+                  panel.bodySignals.push({
+                    actor: catalogBtn,
+                    id: catalogBtn.connect('button-press-event', (_actor, rawEvent) => {
+                      const ev = rawEvent as { readonly get_button?: () => number } | null | undefined;
+                      const btn = ev?.get_button?.();
+                      if (typeof btn === 'number' && btn !== 1) {
+                        return propagateEvent;
+                      }
+                      dragPending = true;
+                      dragStarted = false;
+                      return propagateEvent;
+                    }),
+                  });
+                  panel.bodySignals.push({
+                    actor: catalogBtn,
+                    id: catalogBtn.connect('motion-event', () => {
+                      if (dragPending && !dragStarted) {
+                        dragStarted = true;
+                        dragPending = false;
+                        options.onBeginWidgetDrag?.(widgetId);
+                      }
+                      return propagateEvent;
+                    }),
+                  });
+                  panel.bodySignals.push({
+                    actor: catalogBtn,
+                    id: catalogBtn.connect('leave-event', () => {
+                      if (dragPending && !dragStarted) {
+                        dragStarted = true;
+                        dragPending = false;
+                        options.onBeginWidgetDrag?.(widgetId);
+                      }
+                      return propagateEvent;
+                    }),
+                  });
+                  panel.bodySignals.push({
+                    actor: catalogBtn,
+                    id: catalogBtn.connect('clicked', () => {
+                      if (dragStarted) {
+                        dragStarted = false;
+                        dragPending = false;
+                        return;
+                      }
+                      dragPending = false;
+                      options.onToggleWidgetVisible?.(widgetId);
+                    }),
+                  });
+                }
+                catalogRow.add_child?.(catalogBtn);
+              } else {
+                const fallbackCatalog = new modules.St.BoxLayout({
+                  style_class: catalogCardClasses,
+                  orientation: verticalOrientation,
+                  x_expand: true,
+                });
+                fallbackCatalog.add_child?.(catalogInner);
+                catalogRow.add_child?.(fallbackCatalog);
+              }
+            }
+            catalogSection.add_child?.(catalogRow);
+          }
+        }
+        panel.gridBox.add_child?.(catalogSection);
       } else if (currentMode === 'nook') {
         // WP-1: Compact 1-row 3-column weighted Island layout (Media+FFT | Pulse | Timer) with VDividers
         const renderEnv = {

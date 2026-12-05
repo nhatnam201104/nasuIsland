@@ -21,10 +21,12 @@ declare module 'gi://GLib' {
 declare module 'gi://Gio' {
   export interface GioFileInfoLike {
     get_attribute_uint64?(attribute: string): number;
+    get_size?(): number;
   }
 
   export interface GioFileLike {
     query_exists?(cancellable: unknown): boolean;
+    query_info?(attributes: string, flags: number, cancellable: unknown): GioFileInfoLike | null;
     query_filesystem_info?(attributes: string, cancellable: unknown): GioFileInfoLike | null;
   }
 

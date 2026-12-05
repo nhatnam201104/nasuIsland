@@ -79,6 +79,7 @@ export {
   getDedicatedTabWidgetIds,
   normalizeSparklineSeries,
   parseDroppedUriList,
+  resolveFileTypeIconName,
   sanitizeLocalArtUrl,
   type BluetoothDeviceSnapshot,
   type BluetoothSurfaceSnapshot,

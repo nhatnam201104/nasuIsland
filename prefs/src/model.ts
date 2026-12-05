@@ -97,8 +97,16 @@ export const DEFAULT_PREFS: PrefsDefaults = {
   toggleNookShortcut: ['<Super>i'],
 };
 
+export type SettingsHubPageId =
+  | 'appearance'
+  | 'behavior'
+  | 'nook-grid'
+  | 'live-activities'
+  | 'mixer-hud'
+  | 'system-language';
+
 export interface SettingsHubPageSpec {
-  readonly id: 'appearance' | 'monitors-nook' | 'shortcuts-language';
+  readonly id: SettingsHubPageId;
   readonly titleKey: string;
   readonly iconName: string;
   readonly keys: readonly GSettingsKey[];
@@ -107,31 +115,45 @@ export interface SettingsHubPageSpec {
 export const SETTINGS_HUB_PAGES: readonly SettingsHubPageSpec[] = [
   {
     id: 'appearance',
-    titleKey: 'Appearance & Top Bar',
+    titleKey: 'Appearance',
     iconName: 'preferences-desktop-appearance-symbolic',
     keys: [
       GSETTINGS_KEYS.material,
       GSETTINGS_KEYS.topBarMode,
-      GSETTINGS_KEYS.hudStyle,
+      GSETTINGS_KEYS.enabledMonitors,
+    ],
+  },
+  {
+    id: 'behavior',
+    titleKey: 'Behavior',
+    iconName: 'input-mouse-symbolic',
+    keys: [
       GSETTINGS_KEYS.hoverCenterHalfWidthPx,
       GSETTINGS_KEYS.hoverDelayMs,
     ],
   },
   {
-    id: 'monitors-nook',
-    titleKey: 'Monitors & Nook',
-    iconName: 'video-display-symbolic',
-    keys: [
-      GSETTINGS_KEYS.enabledMonitors,
-      GSETTINGS_KEYS.nookWidgets,
-      GSETTINGS_KEYS.liveActivitiesEnabled,
-      GSETTINGS_KEYS.pulseViewMode,
-    ],
+    id: 'nook-grid',
+    titleKey: 'Nook Grid',
+    iconName: 'view-grid-symbolic',
+    keys: [GSETTINGS_KEYS.nookWidgets],
   },
   {
-    id: 'shortcuts-language',
-    titleKey: 'Shortcuts & Language',
-    iconName: 'preferences-desktop-keyboard-shortcuts-symbolic',
+    id: 'live-activities',
+    titleKey: 'Live Activities',
+    iconName: 'preferences-system-notifications-symbolic',
+    keys: [GSETTINGS_KEYS.liveActivitiesEnabled],
+  },
+  {
+    id: 'mixer-hud',
+    titleKey: 'Mixer & HUD',
+    iconName: 'audio-speakers-symbolic',
+    keys: [GSETTINGS_KEYS.hudStyle, GSETTINGS_KEYS.pulseViewMode],
+  },
+  {
+    id: 'system-language',
+    titleKey: 'System & Language',
+    iconName: 'preferences-system-symbolic',
     keys: [GSETTINGS_KEYS.toggleNookShortcut, GSETTINGS_KEYS.language],
   },
 ] as const;
@@ -276,6 +298,50 @@ export const I18N_CATALOG_VI: Readonly<Record<string, string>> = {
   'Restore all 11 nasuIsland settings to their default values':
     'Đặt lại toàn bộ 11 thiết lập nasuIsland về giá trị mặc định',
   Mixer: 'Bộ trộn',
+  Appearance: 'Giao diện',
+  Behavior: 'Hành vi',
+  'Nook Grid': 'Lưới Nook',
+  'Mixer & HUD': 'Bộ trộn & HUD',
+  'System & Language': 'Hệ thống & Ngôn ngữ',
+  'Choose between translucent Liquid Glass and solid Classic surface styling':
+    'Chọn giữa chất liệu Kính lỏng xuyên thấu hoặc Cổ điển đặc',
+  'Window & Interaction Behavior': 'Hành vi cửa sổ & Tương tác',
+  'Automatic fullscreen protection and responsive Nook gestures':
+    'Tự động bảo vệ chế độ toàn màn hình và cử chỉ mở/đóng Nook',
+  'Fullscreen auto-hide': 'Tự ẩn khi toàn màn hình',
+  'Automatically hides the top bar and Island when a fullscreen window is focused':
+    'Tự động ẩn thanh trên cùng và Island khi cửa sổ toàn màn hình được chọn',
+  'Open & dismiss gestures': 'Cử chỉ mở và đóng',
+  'Hover peek, center pill scroll, outside click, and Escape key dismissal':
+    'Rê chuột xem nhanh, cuộn trên lõi giữa, bấm ra ngoài và phím Escape',
+  Enabled: 'Đang bật',
+  'Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below':
+    'Kéo-thả sắp xếp trực tiếp trong Chế độ sửa trên Nook hoặc chỉnh danh sách bên dưới',
+  'Activity Channels': 'Các kênh Hoạt động trực tiếp',
+  'Live indicators automatically displayed on the notch wings and compact bubble':
+    'Chỉ báo trực tiếp tự động hiện trên hai cánh tai thỏ và bong bóng gọn',
+  'Quick Peek (Media)': 'Xem nhanh (Phương tiện)',
+  'Album cover art and monochrome equalizer on track change':
+    'Ảnh bìa album và phổ âm thanh đơn sắc khi đổi bài',
+  'Bluetooth & Battery': 'Bluetooth & Pin',
+  'Headset battery rings (L/R/Case) and sticky low-battery alert':
+    'Vòng pin tai nghe (L/R/Case) và cảnh báo pin yếu bám cố định',
+  'Live progress ring synced from File Tray and ~/Downloads':
+    'Vòng tròn tiến độ trực tiếp đồng bộ từ Khay tệp và ~/Downloads',
+  'Amber countdown pill and Timer Done alert':
+    'Thẻ đếm ngược màu hổ phách và thông báo Hết giờ',
+  'System HUD': 'HUD Hệ thống',
+  '16-capsule volume meter (0–200% amber boost) and brightness comet bar':
+    'Thanh âm lượng 16 nấc (tăng cường 0–200% màu hổ phách) và thanh độ sáng sao chổi',
+  'System Pulse Telemetry': 'Thông số Nhịp hệ thống',
+  'Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed':
+    'Chọn cách hiển thị CPU, RAM, GPU, đĩa, pin và mạng',
+  'Background Daemon': 'Dịch vụ nền',
+  'IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)':
+    'Socket IPC và các nguồn dữ liệu Linux gốc (MPRIS, PipeWire, BlueZ, inotify)',
+  'nasu-daemon IPC': 'nasu-daemon IPC',
+  'Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock':
+    'Unix domain socket tại $XDG_RUNTIME_DIR/nasu-island.sock',
 };
 
 export const I18N_CATALOG_EN: Readonly<Record<string, string>> = Object.fromEntries(

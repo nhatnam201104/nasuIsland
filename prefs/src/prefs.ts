@@ -177,7 +177,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       translatePrefsLabel(snapshot.language, msgid, (key) => this.gettext(key));
     const tm = (msgid: string): string => escapePangoMarkup(t(msgid));
 
-    window.set_default_size?.(840, 640);
+    window.set_default_size?.(940, 640);
     window.set_search_enabled?.(true);
 
     const toastOverlay = new Adw.ToastOverlay();
@@ -186,11 +186,11 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       toastOverlay.add_toast(toast);
     };
 
-    // Page 1: Appearance & Top Bar
+    // 1. Appearance (Giao diện): Visual Preview (Liquid Glass vs Classic), Surface & Top Bar, Monitors
     const appearanceSpec = SETTINGS_HUB_PAGES[0];
     const appearancePage = new Adw.PreferencesPage({
       name: appearanceSpec?.id ?? 'appearance',
-      title: t('Appearance & Top Bar'),
+      title: t('Appearance'),
       icon_name: appearanceSpec?.iconName ?? 'preferences-desktop-appearance-symbolic',
     });
 
@@ -270,6 +270,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
 
     const materialRow = new Adw.ComboRow({
       title: tm('Surface material'),
+      subtitle: tm('Choose between translucent Liquid Glass and solid Classic surface styling'),
       model: Gtk.StringList.new([t('Liquid Glass'), t('Classic')]),
       selected: Math.max(0, SURFACE_MATERIALS.indexOf(snapshot.material)),
     });
@@ -298,82 +299,8 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       controller.setTopBarMode(next);
     });
 
-    const hudStyleRow = new Adw.ComboRow({
-      title: tm('HUD style'),
-      model: Gtk.StringList.new([t('Classic (Floating)'), t('Inline (Top Bar)')]),
-      selected: Math.max(0, HUD_STYLES.indexOf(snapshot.hudStyle)),
-    });
-    hudStyleRow.connect('notify::selected', () => {
-      if (syncingFromStore) {
-        return;
-      }
-      const next = HUD_STYLES[hudStyleRow.selected] ?? HUD_STYLES[0];
-      controller.setHudStyle(next);
-    });
-
     surfaceGroup.add(materialRow);
     surfaceGroup.add(topBarModeRow);
-    surfaceGroup.add(hudStyleRow);
-
-    const hoverGroup = new Adw.PreferencesGroup({
-      title: tm('Hover Trigger'),
-      description: tm('Configure center hover sensitivity on the top bar'),
-    });
-
-    const hoverWidthRow = new Adw.SpinRow({
-      title: tm('Hover center half-width (px)'),
-      subtitle: tm('Logical pixels around the horizontal center (60–320 px)'),
-      adjustment: new Gtk.Adjustment({
-        lower: HOVER_CENTER_HALF_WIDTH_MIN,
-        upper: HOVER_CENTER_HALF_WIDTH_MAX,
-        step_increment: 5,
-        page_increment: 20,
-        value: snapshot.hoverCenterHalfWidthPx,
-      }),
-      numeric: true,
-      digits: 0,
-    });
-    hoverWidthRow.connect('notify::value', () => {
-      if (syncingFromStore) {
-        return;
-      }
-      controller.setHoverCenterHalfWidthPx(hoverWidthRow.value);
-    });
-
-    const hoverDelayRow = new Adw.SpinRow({
-      title: tm('Hover dwell delay (ms)'),
-      subtitle: tm('Delay before expanding the Island peek state (0–1000 ms)'),
-      adjustment: new Gtk.Adjustment({
-        lower: HOVER_DELAY_MS_MIN,
-        upper: HOVER_DELAY_MS_MAX,
-        step_increment: 10,
-        page_increment: 50,
-        value: snapshot.hoverDelayMs,
-      }),
-      numeric: true,
-      digits: 0,
-    });
-    hoverDelayRow.connect('notify::value', () => {
-      if (syncingFromStore) {
-        return;
-      }
-      controller.setHoverDelayMs(hoverDelayRow.value);
-    });
-
-    hoverGroup.add(hoverWidthRow);
-    hoverGroup.add(hoverDelayRow);
-
-    appearancePage.add(previewGroup);
-    appearancePage.add(surfaceGroup);
-    appearancePage.add(hoverGroup);
-
-    // Page 2: Monitors & Nook
-    const monitorsSpec = SETTINGS_HUB_PAGES[1];
-    const monitorsPage = new Adw.PreferencesPage({
-      name: monitorsSpec?.id ?? 'monitors-nook',
-      title: t('Monitors & Nook'),
-      icon_name: monitorsSpec?.iconName ?? 'video-display-symbolic',
-    });
 
     const monitorsGroup = new Adw.PreferencesGroup({
       title: tm('Monitors'),
@@ -420,45 +347,112 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     monitorsGroup.add(dp2Row);
     monitorsGroup.add(customMonitorsRow);
 
-    const nookGroup = new Adw.PreferencesGroup({
-      title: tm('Nook & Live Activities'),
-      description: tm('Enable, disable, and reorder widgets shown in the expanded Nook'),
+    appearancePage.add(previewGroup);
+    appearancePage.add(surfaceGroup);
+    appearancePage.add(monitorsGroup);
+
+    // 2. Behavior (Hành vi): Hover Trigger (delay, center width) & Fullscreen / Gestures info
+    const behaviorSpec = SETTINGS_HUB_PAGES[1];
+    const behaviorPage = new Adw.PreferencesPage({
+      name: behaviorSpec?.id ?? 'behavior',
+      title: t('Behavior'),
+      icon_name: behaviorSpec?.iconName ?? 'input-mouse-symbolic',
     });
 
-    const liveActivitiesRow = new Adw.SwitchRow({
-      title: tm('Live Activities'),
-      subtitle: tm('Show live pills for media, battery, Bluetooth, timer, and downloads'),
-      active: snapshot.liveActivitiesEnabled,
+    const hoverGroup = new Adw.PreferencesGroup({
+      title: tm('Hover Trigger'),
+      description: tm('Configure center hover sensitivity on the top bar'),
     });
-    liveActivitiesRow.connect('notify::active', () => {
+
+    const hoverDelayRow = new Adw.SpinRow({
+      title: tm('Hover dwell delay (ms)'),
+      subtitle: tm('Delay before expanding the Island peek state (0–1000 ms)'),
+      adjustment: new Gtk.Adjustment({
+        lower: HOVER_DELAY_MS_MIN,
+        upper: HOVER_DELAY_MS_MAX,
+        step_increment: 10,
+        page_increment: 50,
+        value: snapshot.hoverDelayMs,
+      }),
+      numeric: true,
+      digits: 0,
+    });
+    hoverDelayRow.connect('notify::value', () => {
       if (syncingFromStore) {
         return;
       }
-      controller.setLiveActivitiesEnabled(liveActivitiesRow.active);
+      controller.setHoverDelayMs(hoverDelayRow.value);
     });
 
-    const pulseViewRow = new Adw.ComboRow({
-      title: tm('System Pulse view mode'),
-      model: Gtk.StringList.new([
-        t('Cards (40-sample chart)'),
-        t('Rings'),
-        t('List'),
-      ]),
-      selected: Math.max(0, PULSE_VIEW_MODES.indexOf(snapshot.pulseViewMode)),
+    const hoverWidthRow = new Adw.SpinRow({
+      title: tm('Hover center half-width (px)'),
+      subtitle: tm('Logical pixels around the horizontal center (60–320 px)'),
+      adjustment: new Gtk.Adjustment({
+        lower: HOVER_CENTER_HALF_WIDTH_MIN,
+        upper: HOVER_CENTER_HALF_WIDTH_MAX,
+        step_increment: 5,
+        page_increment: 20,
+        value: snapshot.hoverCenterHalfWidthPx,
+      }),
+      numeric: true,
+      digits: 0,
     });
-    pulseViewRow.connect('notify::selected', () => {
+    hoverWidthRow.connect('notify::value', () => {
       if (syncingFromStore) {
         return;
       }
-      const next = PULSE_VIEW_MODES[pulseViewRow.selected] ?? PULSE_VIEW_MODES[0];
-      controller.setPulseViewMode(next);
+      controller.setHoverCenterHalfWidthPx(hoverWidthRow.value);
     });
 
-    nookGroup.add(liveActivitiesRow);
-    nookGroup.add(pulseViewRow);
+    hoverGroup.add(hoverDelayRow);
+    hoverGroup.add(hoverWidthRow);
+
+    const interactionGroup = new Adw.PreferencesGroup({
+      title: tm('Window & Interaction Behavior'),
+      description: tm('Automatic fullscreen protection and responsive Nook gestures'),
+    });
+
+    const fullscreenAutoHideRow = new Adw.ActionRow({
+      title: tm('Fullscreen auto-hide'),
+      subtitle: tm('Automatically hides the top bar and Island when a fullscreen window is focused'),
+    });
+    const fullscreenBadge = new Gtk.Label({
+      label: t('Enabled'),
+      valign: Gtk.Align.CENTER,
+      css_classes: ['dim-label'],
+    });
+    fullscreenAutoHideRow.add_suffix(fullscreenBadge);
+
+    const gesturesRow = new Adw.ActionRow({
+      title: tm('Open & dismiss gestures'),
+      subtitle: tm('Hover peek, center pill scroll, outside click, and Escape key dismissal'),
+    });
+    const gesturesBadge = new Gtk.Label({
+      label: t('Enabled'),
+      valign: Gtk.Align.CENTER,
+      css_classes: ['dim-label'],
+    });
+    gesturesRow.add_suffix(gesturesBadge);
+
+    interactionGroup.add(fullscreenAutoHideRow);
+    interactionGroup.add(gesturesRow);
+
+    behaviorPage.add(hoverGroup);
+    behaviorPage.add(interactionGroup);
+
+    // 3. Nook Grid (Lưới Nook): Enable/disable & reorder widgets synced with nook-widgets
+    const nookGridSpec = SETTINGS_HUB_PAGES[2];
+    const nookGridPage = new Adw.PreferencesPage({
+      name: nookGridSpec?.id ?? 'nook-grid',
+      title: t('Nook Grid'),
+      icon_name: nookGridSpec?.iconName ?? 'view-grid-symbolic',
+    });
 
     const widgetsGroup = new Adw.PreferencesGroup({
       title: tm('Nook Widgets'),
+      description: tm(
+        'Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below',
+      ),
     });
 
     const widgetRowMap = new Map<
@@ -527,17 +521,170 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       widgetRowMap.set(descriptor.id, { row, toggle, upBtn, downBtn });
     }
 
-    monitorsPage.add(monitorsGroup);
-    monitorsPage.add(nookGroup);
-    monitorsPage.add(widgetsGroup);
+    nookGridPage.add(widgetsGroup);
 
-    // Page 3: Shortcuts & Language
-    const shortcutsSpec = SETTINGS_HUB_PAGES[2];
-    const shortcutsPage = new Adw.PreferencesPage({
-      name: shortcutsSpec?.id ?? 'shortcuts-language',
-      title: t('Shortcuts & Language'),
-      icon_name: shortcutsSpec?.iconName ?? 'preferences-desktop-keyboard-shortcuts-symbolic',
+    // 4. Live Activities (Hoạt động trực tiếp): master toggle + channel overview
+    const liveActivitiesSpec = SETTINGS_HUB_PAGES[3];
+    const liveActivitiesPage = new Adw.PreferencesPage({
+      name: liveActivitiesSpec?.id ?? 'live-activities',
+      title: t('Live Activities'),
+      icon_name: liveActivitiesSpec?.iconName ?? 'preferences-system-notifications-symbolic',
     });
+
+    const liveActivitiesMasterGroup = new Adw.PreferencesGroup({
+      title: tm('Live Activities'),
+      description: tm('Show live pills for media, battery, Bluetooth, timer, and downloads'),
+    });
+
+    const liveActivitiesRow = new Adw.SwitchRow({
+      title: tm('Live Activities'),
+      subtitle: tm('Show live pills for media, battery, Bluetooth, timer, and downloads'),
+      active: snapshot.liveActivitiesEnabled,
+    });
+    liveActivitiesRow.connect('notify::active', () => {
+      if (syncingFromStore) {
+        return;
+      }
+      controller.setLiveActivitiesEnabled(liveActivitiesRow.active);
+    });
+    liveActivitiesMasterGroup.add(liveActivitiesRow);
+
+    const activityChannelsGroup = new Adw.PreferencesGroup({
+      title: tm('Activity Channels'),
+      description: tm('Live indicators automatically displayed on the notch wings and compact bubble'),
+    });
+
+    const channelSpecs: readonly {
+      readonly titleKey: string;
+      readonly subtitleKey: string;
+      readonly iconName: string;
+    }[] = [
+      {
+        titleKey: 'Quick Peek (Media)',
+        subtitleKey: 'Album cover art and monochrome equalizer on track change',
+        iconName: 'audio-x-generic-symbolic',
+      },
+      {
+        titleKey: 'Bluetooth & Battery',
+        subtitleKey: 'Headset battery rings (L/R/Case) and sticky low-battery alert',
+        iconName: 'bluetooth-active-symbolic',
+      },
+      {
+        titleKey: 'Downloads',
+        subtitleKey: 'Live progress ring synced from File Tray and ~/Downloads',
+        iconName: 'folder-download-symbolic',
+      },
+      {
+        titleKey: 'Timer & Pomodoro',
+        subtitleKey: 'Amber countdown pill and Timer Done alert',
+        iconName: 'alarm-symbolic',
+      },
+    ];
+
+    const activityChannelRows: {
+      readonly row: ActionRow;
+      readonly titleKey: string;
+      readonly subtitleKey: string;
+    }[] = [];
+
+    for (const ch of channelSpecs) {
+      const chRow = new Adw.ActionRow({
+        title: tm(ch.titleKey),
+        subtitle: tm(ch.subtitleKey),
+      });
+      chRow.add_prefix(
+        new Gtk.Image({
+          icon_name: ch.iconName,
+          pixel_size: 16,
+          valign: Gtk.Align.CENTER,
+        }),
+      );
+      chRow.sensitive = snapshot.liveActivitiesEnabled;
+      activityChannelsGroup.add(chRow);
+      activityChannelRows.push({ row: chRow, titleKey: ch.titleKey, subtitleKey: ch.subtitleKey });
+    }
+
+    liveActivitiesPage.add(liveActivitiesMasterGroup);
+    liveActivitiesPage.add(activityChannelsGroup);
+
+    // 5. Mixer & HUD (Bộ trộn & HUD): HUD style & System Pulse view mode
+    const mixerHudSpec = SETTINGS_HUB_PAGES[4];
+    const mixerHudPage = new Adw.PreferencesPage({
+      name: mixerHudSpec?.id ?? 'mixer-hud',
+      title: t('Mixer & HUD'),
+      icon_name: mixerHudSpec?.iconName ?? 'audio-speakers-symbolic',
+    });
+
+    const hudGroup = new Adw.PreferencesGroup({
+      title: tm('System HUD'),
+      description: tm('16-capsule volume meter (0–200% amber boost) and brightness comet bar'),
+    });
+
+    const hudStyleRow = new Adw.ComboRow({
+      title: tm('HUD style'),
+      model: Gtk.StringList.new([t('Classic (Floating)'), t('Inline (Top Bar)')]),
+      selected: Math.max(0, HUD_STYLES.indexOf(snapshot.hudStyle)),
+    });
+    hudStyleRow.connect('notify::selected', () => {
+      if (syncingFromStore) {
+        return;
+      }
+      const next = HUD_STYLES[hudStyleRow.selected] ?? HUD_STYLES[0];
+      controller.setHudStyle(next);
+    });
+    hudGroup.add(hudStyleRow);
+
+    const pulseGroup = new Adw.PreferencesGroup({
+      title: tm('System Pulse Telemetry'),
+      description: tm('Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed'),
+    });
+
+    const pulseViewRow = new Adw.ComboRow({
+      title: tm('System Pulse view mode'),
+      model: Gtk.StringList.new([
+        t('Cards (40-sample chart)'),
+        t('Rings'),
+        t('List'),
+      ]),
+      selected: Math.max(0, PULSE_VIEW_MODES.indexOf(snapshot.pulseViewMode)),
+    });
+    pulseViewRow.connect('notify::selected', () => {
+      if (syncingFromStore) {
+        return;
+      }
+      const next = PULSE_VIEW_MODES[pulseViewRow.selected] ?? PULSE_VIEW_MODES[0];
+      controller.setPulseViewMode(next);
+    });
+    pulseGroup.add(pulseViewRow);
+
+    mixerHudPage.add(hudGroup);
+    mixerHudPage.add(pulseGroup);
+
+    // 6. System & Language (Hệ thống & Ngôn ngữ): Live vi/en, Shortcuts, nasu-daemon info & Reset
+    const systemLangSpec = SETTINGS_HUB_PAGES[5];
+    const systemLangPage = new Adw.PreferencesPage({
+      name: systemLangSpec?.id ?? 'system-language',
+      title: t('System & Language'),
+      icon_name: systemLangSpec?.iconName ?? 'preferences-system-symbolic',
+    });
+
+    const languageGroup = new Adw.PreferencesGroup({
+      title: tm('Interface Language'),
+    });
+
+    const languageRow = new Adw.ComboRow({
+      title: tm('Language'),
+      model: Gtk.StringList.new([t('Vietnamese'), t('English')]),
+      selected: Math.max(0, UI_LANGUAGES.indexOf(snapshot.language)),
+    });
+    languageRow.connect('notify::selected', () => {
+      if (syncingFromStore) {
+        return;
+      }
+      const next: PrefsLanguage = UI_LANGUAGES[languageRow.selected] ?? 'vi';
+      controller.setLanguage(next);
+    });
+    languageGroup.add(languageRow);
 
     const shortcutsGroup = new Adw.PreferencesGroup({
       title: tm('Keyboard Shortcuts'),
@@ -559,23 +706,23 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
     shortcutsGroup.add(shortcutRow);
 
-    const languageGroup = new Adw.PreferencesGroup({
-      title: tm('Interface Language'),
+    const daemonGroup = new Adw.PreferencesGroup({
+      title: tm('Background Daemon'),
+      description: tm('IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)'),
     });
 
-    const languageRow = new Adw.ComboRow({
-      title: tm('Language'),
-      model: Gtk.StringList.new([t('Vietnamese'), t('English')]),
-      selected: Math.max(0, UI_LANGUAGES.indexOf(snapshot.language)),
+    const daemonRow = new Adw.ActionRow({
+      title: tm('nasu-daemon IPC'),
+      subtitle: tm('Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock'),
     });
-    languageRow.connect('notify::selected', () => {
-      if (syncingFromStore) {
-        return;
-      }
-      const next: PrefsLanguage = UI_LANGUAGES[languageRow.selected] ?? 'vi';
-      controller.setLanguage(next);
-    });
-    languageGroup.add(languageRow);
+    daemonRow.add_prefix(
+      new Gtk.Image({
+        icon_name: 'network-server-symbolic',
+        pixel_size: 16,
+        valign: Gtk.Align.CENTER,
+      }),
+    );
+    daemonGroup.add(daemonRow);
 
     const resetGroup = new Adw.PreferencesGroup({
       title: tm('Reset'),
@@ -597,124 +744,131 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     resetRow.add_suffix(resetButton);
     resetGroup.add(resetRow);
 
-    shortcutsPage.add(shortcutsGroup);
-    shortcutsPage.add(languageGroup);
-    shortcutsPage.add(resetGroup);
+    systemLangPage.add(languageGroup);
+    systemLangPage.add(shortcutsGroup);
+    systemLangPage.add(daemonGroup);
+    systemLangPage.add(resetGroup);
 
-    // Hardware-style Left Navigation Sidebar (Adw.NavigationSplitView on Adw 1.9.1)
-    const contentStack = new Gtk.Stack({
-      transition_type: Gtk.StackTransitionType.CROSSFADE,
-      hexpand: true,
-      vexpand: true,
-    });
-    contentStack.add_named(appearancePage, 'appearance');
-    contentStack.add_named(monitorsPage, 'monitors-nook');
-    contentStack.add_named(shortcutsPage, 'shortcuts-language');
-    contentStack.set_visible_child_name('appearance');
-
+    // Hardware-style 6-Section Left Navigation Sidebar (Adw.NavigationSplitView on Adw 1.9.1)
     const contentTitleLabel = new Gtk.Label({
-      label: t('Appearance & Top Bar'),
+      label: t('Appearance'),
       css_classes: ['title-4'],
     });
-    const contentHeader = new Adw.HeaderBar({
-      title_widget: contentTitleLabel,
-      show_end_title_buttons: true,
-    });
-    const contentToolbar = new Adw.ToolbarView();
-    contentToolbar.add_top_bar(contentHeader);
-    contentToolbar.set_content(contentStack);
-
-    const sidebarList = new Gtk.ListBox({
-      selection_mode: Gtk.SelectionMode.SINGLE,
-      css_classes: ['navigation-sidebar'],
-    });
-
     const sidebarEntries: {
       readonly id: string;
       readonly titleKey: string;
       readonly label: Label;
       readonly row: ListBoxRow;
     }[] = [];
-
-    for (const spec of SETTINGS_HUB_PAGES) {
-      const rowBox = new Gtk.Box({
-        orientation: Gtk.Orientation.HORIZONTAL,
-        spacing: 10,
-        margin_top: 8,
-        margin_bottom: 8,
-        margin_start: 10,
-        margin_end: 10,
-      });
-      rowBox.append(
-        new Gtk.Image({
-          icon_name: spec.iconName,
-          pixel_size: 16,
-          valign: Gtk.Align.CENTER,
-        }),
-      );
-      const label = new Gtk.Label({
-        label: t(spec.titleKey),
-        halign: Gtk.Align.START,
-        hexpand: true,
-      });
-      rowBox.append(label);
-      const listRow = new Gtk.ListBoxRow({
-        name: spec.id,
-        child: rowBox,
-      });
-      sidebarList.append(listRow);
-      sidebarEntries.push({ id: spec.id, titleKey: spec.titleKey, label, row: listRow });
-    }
-
     let activePageId = 'appearance';
-    sidebarList.connect('row-selected', (_box, row) => {
-      if (!row) {
-        return;
-      }
-      const matched = sidebarEntries.find((entry) => entry.row === row);
-      if (matched) {
-        activePageId = matched.id;
-        contentStack.set_visible_child_name(matched.id);
-        contentTitleLabel.label = t(matched.titleKey);
-      }
-    });
-    if (sidebarEntries[0]) {
-      sidebarList.select_row(sidebarEntries[0].row);
-    }
-
-    const sidebarHeader = new Adw.HeaderBar({
-      title_widget: new Gtk.Label({
-        label: 'nasuIsland',
-        css_classes: ['title-4'],
-      }),
-      show_end_title_buttons: false,
-    });
-    const sidebarToolbar = new Adw.ToolbarView();
-    sidebarToolbar.add_top_bar(sidebarHeader);
-    sidebarToolbar.set_content(sidebarList);
-
-    const splitView = new Adw.NavigationSplitView({
-      min_sidebar_width: 220,
-      max_sidebar_width: 260,
-      sidebar: new Adw.NavigationPage({
-        title: 'nasuIsland',
-        tag: 'sidebar',
-        child: sidebarToolbar,
-      }),
-      content: new Adw.NavigationPage({
-        title: t('Appearance & Top Bar'),
-        tag: 'content',
-        child: contentToolbar,
-      }),
-    });
 
     if (typeof window.set_content === 'function') {
+      const contentStack = new Gtk.Stack({
+        transition_type: Gtk.StackTransitionType.CROSSFADE,
+        hexpand: true,
+        vexpand: true,
+      });
+      contentStack.add_named(appearancePage, 'appearance');
+      contentStack.add_named(behaviorPage, 'behavior');
+      contentStack.add_named(nookGridPage, 'nook-grid');
+      contentStack.add_named(liveActivitiesPage, 'live-activities');
+      contentStack.add_named(mixerHudPage, 'mixer-hud');
+      contentStack.add_named(systemLangPage, 'system-language');
+      contentStack.set_visible_child_name('appearance');
+
+      const contentHeader = new Adw.HeaderBar({
+        title_widget: contentTitleLabel,
+        show_end_title_buttons: true,
+      });
+      const contentToolbar = new Adw.ToolbarView();
+      contentToolbar.add_top_bar(contentHeader);
+      contentToolbar.set_content(contentStack);
+
+      const sidebarList = new Gtk.ListBox({
+        selection_mode: Gtk.SelectionMode.SINGLE,
+        css_classes: ['navigation-sidebar'],
+      });
+
+      for (const spec of SETTINGS_HUB_PAGES) {
+        const rowBox = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 10,
+          margin_top: 8,
+          margin_bottom: 8,
+          margin_start: 10,
+          margin_end: 10,
+        });
+        rowBox.append(
+          new Gtk.Image({
+            icon_name: spec.iconName,
+            pixel_size: 16,
+            valign: Gtk.Align.CENTER,
+          }),
+        );
+        const label = new Gtk.Label({
+          label: t(spec.titleKey),
+          halign: Gtk.Align.START,
+          hexpand: true,
+        });
+        rowBox.append(label);
+        const listRow = new Gtk.ListBoxRow({
+          name: spec.id,
+          child: rowBox,
+        });
+        sidebarList.append(listRow);
+        sidebarEntries.push({ id: spec.id, titleKey: spec.titleKey, label, row: listRow });
+      }
+
+      sidebarList.connect('row-selected', (_box, row) => {
+        if (!row) {
+          return;
+        }
+        const matched = sidebarEntries.find((entry) => entry.row === row);
+        if (matched) {
+          activePageId = matched.id;
+          contentStack.set_visible_child_name(matched.id);
+          contentTitleLabel.label = t(matched.titleKey);
+        }
+      });
+      if (sidebarEntries[0]) {
+        sidebarList.select_row(sidebarEntries[0].row);
+      }
+
+      const sidebarHeader = new Adw.HeaderBar({
+        title_widget: new Gtk.Label({
+          label: 'nasuIsland',
+          css_classes: ['title-4'],
+        }),
+        show_end_title_buttons: false,
+      });
+      const sidebarToolbar = new Adw.ToolbarView();
+      sidebarToolbar.add_top_bar(sidebarHeader);
+      sidebarToolbar.set_content(sidebarList);
+
+      const splitView = new Adw.NavigationSplitView({
+        min_sidebar_width: 224,
+        max_sidebar_width: 268,
+        sidebar: new Adw.NavigationPage({
+          title: 'nasuIsland',
+          tag: 'sidebar',
+          child: sidebarToolbar,
+        }),
+        content: new Adw.NavigationPage({
+          title: t('Appearance'),
+          tag: 'content',
+          child: contentToolbar,
+        }),
+      });
+
       toastOverlay.set_child(splitView);
       window.set_content(toastOverlay);
     } else {
       window.add(appearancePage);
-      window.add(monitorsPage);
-      window.add(shortcutsPage);
+      window.add(behaviorPage);
+      window.add(nookGridPage);
+      window.add(liveActivitiesPage);
+      window.add(mixerHudPage);
+      window.add(systemLangPage);
     }
 
     const applySnapshotToUi = (next: PrefsDefaults): void => {
@@ -732,6 +886,9 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
         dp2Row.active = next.enabledMonitors.includes('DP-2');
         customMonitorsRow.text = formatMonitorConnectorsCsv(next.enabledMonitors);
         liveActivitiesRow.active = next.liveActivitiesEnabled;
+        for (const ch of activityChannelRows) {
+          ch.row.sensitive = next.liveActivitiesEnabled;
+        }
         pulseViewRow.selected = Math.max(0, PULSE_VIEW_MODES.indexOf(next.pulseViewMode));
         shortcutRow.text = next.toggleNookShortcut[0] ?? '';
         languageRow.selected = Math.max(0, UI_LANGUAGES.indexOf(next.language));
@@ -758,12 +915,16 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
         }
 
         if (languageChanged) {
-          appearancePage.title = t('Appearance & Top Bar');
+          // 1. Appearance
+          appearancePage.title = t('Appearance');
           previewGroup.title = tm('Visual Preview');
           previewGroup.description = tm('Click a card to switch surface material immediately');
           surfaceGroup.title = tm('Surface & Top Bar');
           surfaceGroup.description = tm('Neutral frosted glass styling and top bar integration');
           materialRow.title = tm('Surface material');
+          materialRow.subtitle = tm(
+            'Choose between translucent Liquid Glass and solid Classic surface styling',
+          );
           materialRow.model = Gtk.StringList.new([t('Liquid Glass'), t('Classic')]);
           materialRow.selected = Math.max(0, SURFACE_MATERIALS.indexOf(next.material));
           topBarModeRow.title = tm('Top bar mode');
@@ -773,17 +934,6 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
             t('Auto-Hide'),
           ]);
           topBarModeRow.selected = Math.max(0, TOP_BAR_MODES.indexOf(next.topBarMode));
-          hudStyleRow.title = tm('HUD style');
-          hudStyleRow.model = Gtk.StringList.new([t('Classic (Floating)'), t('Inline (Top Bar)')]);
-          hudStyleRow.selected = Math.max(0, HUD_STYLES.indexOf(next.hudStyle));
-          hoverGroup.title = tm('Hover Trigger');
-          hoverGroup.description = tm('Configure center hover sensitivity on the top bar');
-          hoverWidthRow.title = tm('Hover center half-width (px)');
-          hoverWidthRow.subtitle = tm('Logical pixels around the horizontal center (60–320 px)');
-          hoverDelayRow.title = tm('Hover dwell delay (ms)');
-          hoverDelayRow.subtitle = tm('Delay before expanding the Island peek state (0–1000 ms)');
-
-          monitorsPage.title = t('Monitors & Nook');
           monitorsGroup.title = tm('Monitors');
           monitorsGroup.description = tm(
             'Choose which monitor connectors display nasuIsland. Leave all off to enable on every monitor.',
@@ -791,20 +941,36 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
           edpRow.title = tm('Built-in display (eDP-1)');
           dp2Row.title = tm('External display (DP-2)');
           customMonitorsRow.title = tm('Custom monitor connectors');
-          nookGroup.title = tm('Nook & Live Activities');
-          nookGroup.description = tm('Enable, disable, and reorder widgets shown in the expanded Nook');
-          liveActivitiesRow.title = tm('Live Activities');
-          liveActivitiesRow.subtitle = tm(
-            'Show live pills for media, battery, Bluetooth, timer, and downloads',
+
+          // 2. Behavior
+          behaviorPage.title = t('Behavior');
+          hoverGroup.title = tm('Hover Trigger');
+          hoverGroup.description = tm('Configure center hover sensitivity on the top bar');
+          hoverDelayRow.title = tm('Hover dwell delay (ms)');
+          hoverDelayRow.subtitle = tm('Delay before expanding the Island peek state (0–1000 ms)');
+          hoverWidthRow.title = tm('Hover center half-width (px)');
+          hoverWidthRow.subtitle = tm('Logical pixels around the horizontal center (60–320 px)');
+          interactionGroup.title = tm('Window & Interaction Behavior');
+          interactionGroup.description = tm(
+            'Automatic fullscreen protection and responsive Nook gestures',
           );
-          pulseViewRow.title = tm('System Pulse view mode');
-          pulseViewRow.model = Gtk.StringList.new([
-            t('Cards (40-sample chart)'),
-            t('Rings'),
-            t('List'),
-          ]);
-          pulseViewRow.selected = Math.max(0, PULSE_VIEW_MODES.indexOf(next.pulseViewMode));
+          fullscreenAutoHideRow.title = tm('Fullscreen auto-hide');
+          fullscreenAutoHideRow.subtitle = tm(
+            'Automatically hides the top bar and Island when a fullscreen window is focused',
+          );
+          fullscreenBadge.label = t('Enabled');
+          gesturesRow.title = tm('Open & dismiss gestures');
+          gesturesRow.subtitle = tm(
+            'Hover peek, center pill scroll, outside click, and Escape key dismissal',
+          );
+          gesturesBadge.label = t('Enabled');
+
+          // 3. Nook Grid
+          nookGridPage.title = t('Nook Grid');
           widgetsGroup.title = tm('Nook Widgets');
+          widgetsGroup.description = tm(
+            'Reorder widgets directly via drag-and-drop Edit Mode on Nook or adjust the list below',
+          );
           for (const descriptor of AVAILABLE_NOOK_WIDGETS) {
             const entry = widgetRowMap.get(descriptor.id);
             if (entry) {
@@ -814,13 +980,60 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
             }
           }
 
-          shortcutsPage.title = t('Shortcuts & Language');
-          shortcutsGroup.title = tm('Keyboard Shortcuts');
-          shortcutRow.title = tm('Toggle Nook shortcut');
+          // 4. Live Activities
+          liveActivitiesPage.title = t('Live Activities');
+          liveActivitiesMasterGroup.title = tm('Live Activities');
+          liveActivitiesMasterGroup.description = tm(
+            'Show live pills for media, battery, Bluetooth, timer, and downloads',
+          );
+          liveActivitiesRow.title = tm('Live Activities');
+          liveActivitiesRow.subtitle = tm(
+            'Show live pills for media, battery, Bluetooth, timer, and downloads',
+          );
+          activityChannelsGroup.title = tm('Activity Channels');
+          activityChannelsGroup.description = tm(
+            'Live indicators automatically displayed on the notch wings and compact bubble',
+          );
+          for (const ch of activityChannelRows) {
+            ch.row.title = tm(ch.titleKey);
+            ch.row.subtitle = tm(ch.subtitleKey);
+          }
+
+          // 5. Mixer & HUD
+          mixerHudPage.title = t('Mixer & HUD');
+          hudGroup.title = tm('System HUD');
+          hudGroup.description = tm(
+            '16-capsule volume meter (0–200% amber boost) and brightness comet bar',
+          );
+          hudStyleRow.title = tm('HUD style');
+          hudStyleRow.model = Gtk.StringList.new([t('Classic (Floating)'), t('Inline (Top Bar)')]);
+          hudStyleRow.selected = Math.max(0, HUD_STYLES.indexOf(next.hudStyle));
+          pulseGroup.title = tm('System Pulse Telemetry');
+          pulseGroup.description = tm(
+            'Choose how CPU, RAM, GPU, disk, battery, and network metrics are displayed',
+          );
+          pulseViewRow.title = tm('System Pulse view mode');
+          pulseViewRow.model = Gtk.StringList.new([
+            t('Cards (40-sample chart)'),
+            t('Rings'),
+            t('List'),
+          ]);
+          pulseViewRow.selected = Math.max(0, PULSE_VIEW_MODES.indexOf(next.pulseViewMode));
+
+          // 6. System & Language
+          systemLangPage.title = t('System & Language');
           languageGroup.title = tm('Interface Language');
           languageRow.title = tm('Language');
           languageRow.model = Gtk.StringList.new([t('Vietnamese'), t('English')]);
           languageRow.selected = Math.max(0, UI_LANGUAGES.indexOf(next.language));
+          shortcutsGroup.title = tm('Keyboard Shortcuts');
+          shortcutRow.title = tm('Toggle Nook shortcut');
+          daemonGroup.title = tm('Background Daemon');
+          daemonGroup.description = tm(
+            'IPC socket and native Linux providers (MPRIS, PipeWire, BlueZ, inotify)',
+          );
+          daemonRow.title = tm('nasu-daemon IPC');
+          daemonRow.subtitle = tm('Unix domain socket at $XDG_RUNTIME_DIR/nasu-island.sock');
           resetGroup.title = tm('Reset');
           resetRow.title = tm('Reset to Defaults');
           resetRow.subtitle = tm('Restore all 11 nasuIsland settings to their default values');

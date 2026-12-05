@@ -359,3 +359,50 @@ test('escapePangoMarkup: escapes &, <, > safely for GTK4/Adwaita markup labels i
     'GTK accelerator format such as &lt;Super&gt;i',
   );
 });
+
+test('Settings Hub v3 (#12): defines exactly 6 sidebar sections covering all 11 GSettings keys with vi/en translations', () => {
+  assert.equal(SETTINGS_HUB_PAGES.length, 6);
+  assert.deepEqual(
+    SETTINGS_HUB_PAGES.map((page) => page.id),
+    ['appearance', 'behavior', 'nook-grid', 'live-activities', 'mixer-hud', 'system-language'],
+  );
+
+  // Verify Vietnamese and English titles for all 6 sections and safe Pango escaping
+  assert.deepEqual(
+    SETTINGS_HUB_PAGES.map((page) => translatePrefsLabel('vi', page.titleKey)),
+    [
+      'Giao diện',
+      'Hành vi',
+      'Lưới Nook',
+      'Hoạt động trực tiếp',
+      'Bộ trộn & HUD',
+      'Hệ thống & Ngôn ngữ',
+    ],
+  );
+  assert.deepEqual(
+    SETTINGS_HUB_PAGES.map((page) => translatePrefsLabel('en', page.titleKey)),
+    [
+      'Appearance',
+      'Behavior',
+      'Nook Grid',
+      'Live Activities',
+      'Mixer & HUD',
+      'System & Language',
+    ],
+  );
+  assert.equal(escapePangoMarkup(translatePrefsLabel('vi', 'Mixer & HUD')), 'Bộ trộn &amp; HUD');
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'System & Language')),
+    'Hệ thống &amp; Ngôn ngữ',
+  );
+  assert.equal(
+    escapePangoMarkup(translatePrefsLabel('vi', 'Bluetooth & Battery')),
+    'Bluetooth &amp; Pin',
+  );
+
+  // Ensure every GSettings key belongs to exactly one of the 6 sections (zero duplicates, zero missing)
+  const flatKeys = SETTINGS_HUB_PAGES.flatMap((page) => page.keys);
+  assert.equal(flatKeys.length, ALL_GSETTINGS_KEYS.length);
+  assert.equal(new Set(flatKeys).size, ALL_GSETTINGS_KEYS.length);
+  assert.deepEqual([...flatKeys].sort(), [...ALL_GSETTINGS_KEYS].sort());
+});

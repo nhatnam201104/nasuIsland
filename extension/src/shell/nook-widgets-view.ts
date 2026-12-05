@@ -175,12 +175,16 @@ export interface FileTrayEntrySnapshot {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly directoryPath?: string;
+  readonly sizeBytes?: number | null;
+  readonly sizeLabel?: string;
 }
 
 export interface DownloadEntrySnapshot {
   readonly id: string;
   readonly fileName: string;
   readonly path: string;
+  readonly status?: 'active' | 'completed' | 'failed' | 'paused';
   readonly statusLabel: string;
   readonly progressRatio: number | null;
   readonly progressLabel: string;
@@ -2686,15 +2690,229 @@ function populateBluetoothCard(
   }
 }
 
+export function resolveFileTypeIconName(fileName: string): string {
+  const lower = fileName.trim().toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lower.slice(dotIdx + 1) : '';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'heic', 'avif'].includes(ext)) {
+    return 'image-x-generic-symbolic';
+  }
+  if (['mp3', 'flac', 'wav', 'ogg', 'm4a', 'aac', 'opus'].includes(ext)) {
+    return 'audio-x-generic-symbolic';
+  }
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi'].includes(ext)) {
+    return 'video-x-generic-symbolic';
+  }
+  if (['zip', 'tar', 'gz', 'tgz', 'xz', 'bz2', '7z', 'rar', 'deb', 'rpm', 'iso'].includes(ext)) {
+    return 'package-x-generic-symbolic';
+  }
+  if (['pdf', 'doc', 'docx', 'odt', 'rtf', 'ppt', 'pptx', 'xls', 'xlsx'].includes(ext)) {
+    return 'x-office-document-symbolic';
+  }
+  return 'text-x-generic-symbolic';
+}
+
+function toFileUri(filePath: string): string {
+  if (filePath.startsWith('file://')) {
+    return filePath;
+  }
+  return `file://${encodeURI(filePath)}`;
+}
+
+function shortenDirectoryPath(dirPath: string | undefined): string {
+  if (!dirPath) {
+    return '';
+  }
+  const homeMatch = dirPath.match(/^\/home\/[^/]+(\/.*)?$/);
+  if (homeMatch) {
+    return `~${homeMatch[1] ?? ''}`;
+  }
+  return dirPath;
+}
+
+interface DownloadProgressVisualHandle {
+  readonly ringActor: GjsActorLike;
+  readonly shimmerActor?: GjsActorLike;
+  readonly metaLabel?: GjsActorLike;
+  update(dl: DownloadEntrySnapshot): void;
+}
+
+function createDownloadProgressRingActor(
+  env: NookWidgetRenderEnv,
+  initial: DownloadEntrySnapshot,
+): { readonly actor: GjsActorLike; update: (dl: DownloadEntrySnapshot) => void } {
+  let current = initial;
+  let pulseStep = 0;
+
+  const actor = createCairoDrawingArea(
+    env,
+    current.status === 'active'
+      ? 'nasu-download-progress-ring nasu-download-progress-ring--active'
+      : 'nasu-download-progress-ring',
+    20,
+    20,
+    (cr, w, h) => {
+      if (w < 2 || h < 2) {
+        return;
+      }
+      const cx = w / 2;
+      const cy = h / 2;
+      const radius = Math.max(3, Math.min(w, h) / 2 - 2.4);
+      cr.setLineCap?.(1);
+      cr.setLineWidth(2.2);
+      cr.setSourceRGBA(1, 1, 1, 0.14);
+      cr.arc(cx, cy, radius, 0, Math.PI * 2);
+      cr.stroke();
+
+      const status = current.status ?? (current.progressRatio === 1 ? 'completed' : 'active');
+      const ratio = current.progressRatio;
+
+      if (status === 'completed') {
+        cr.setSourceRGBA(74 / 255, 222 / 255, 128 / 255, 0.96);
+        cr.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2);
+        cr.stroke();
+        // Crisp monochrome checkmark inside completed ring
+        cr.setLineWidth(1.6);
+        cr.moveTo(cx - radius * 0.42, cy + 0.5);
+        cr.lineTo(cx - radius * 0.08, cy + radius * 0.36);
+        cr.lineTo(cx + radius * 0.44, cy - radius * 0.32);
+        cr.stroke();
+        return;
+      }
+
+      if (status === 'failed') {
+        cr.setSourceRGBA(239 / 255, 68 / 255, 68 / 255, 0.96);
+      } else if (status === 'paused') {
+        cr.setSourceRGBA(161 / 255, 161 / 255, 170 / 255, 0.72);
+      } else {
+        cr.setSourceRGBA(0.96, 0.96, 0.98, 0.96);
+      }
+
+      if (ratio !== null && Number.isFinite(ratio)) {
+        const clamped = clampUnit(ratio);
+        const sweep = Math.max(0.08, clamped) * Math.PI * 2;
+        cr.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + sweep);
+        cr.stroke();
+      } else {
+        const startAngle = -Math.PI / 2 + ((pulseStep % 12) / 12) * Math.PI * 2;
+        cr.arc(cx, cy, radius, startAngle, startAngle + Math.PI * 0.78);
+        cr.stroke();
+      }
+    },
+    false,
+  );
+
+  return {
+    actor,
+    update(next: DownloadEntrySnapshot): void {
+      current = next;
+      pulseStep += 1;
+      actor.style_class =
+        next.status === 'active'
+          ? 'nasu-download-progress-ring nasu-download-progress-ring--active'
+          : 'nasu-download-progress-ring';
+      actor.queue_repaint?.();
+    },
+  };
+}
+
+function createDownloadShimmerBarActor(
+  env: NookWidgetRenderEnv,
+  initial: DownloadEntrySnapshot,
+  widthPx: number,
+): { readonly actor: GjsActorLike; update: (dl: DownloadEntrySnapshot) => void } {
+  let current = initial;
+  let shimmerPhase = 0.28;
+
+  const actor = createCairoDrawingArea(
+    env,
+    current.status === 'active'
+      ? 'nasu-download-shimmer-bar nasu-download-shimmer-bar--active'
+      : 'nasu-download-shimmer-bar',
+    widthPx,
+    5,
+    (cr, w, h) => {
+      if (w < 2 || h < 2) {
+        return;
+      }
+      const cy = h / 2;
+      const lineW = Math.max(2, h - 1);
+      cr.setLineCap?.(1);
+      cr.setLineWidth(lineW);
+
+      // Neutral monochrome groove
+      cr.setSourceRGBA(1, 1, 1, 0.12);
+      cr.moveTo(lineW / 2, cy);
+      cr.lineTo(w - lineW / 2, cy);
+      cr.stroke();
+
+      const status = current.status ?? (current.progressRatio === 1 ? 'completed' : 'active');
+      const ratio = current.progressRatio;
+      const fillRatio =
+        status === 'completed'
+          ? 1
+          : ratio !== null && Number.isFinite(ratio)
+            ? clampUnit(ratio)
+            : 0.42;
+      const usableW = Math.max(2, w - lineW);
+      const fillW = Math.max(lineW, usableW * fillRatio);
+
+      if (status === 'completed') {
+        cr.setSourceRGBA(74 / 255, 222 / 255, 128 / 255, 0.9);
+      } else if (status === 'failed') {
+        cr.setSourceRGBA(239 / 255, 68 / 255, 68 / 255, 0.88);
+      } else if (status === 'paused') {
+        cr.setSourceRGBA(161 / 255, 161 / 255, 170 / 255, 0.56);
+      } else {
+        cr.setSourceRGBA(228 / 255, 228 / 255, 231 / 255, 0.86);
+      }
+
+      cr.moveTo(lineW / 2, cy);
+      cr.lineTo(lineW / 2 + fillW, cy);
+      cr.stroke();
+
+      // Neutral monochrome shimmer highlight band sweeping across active download fill
+      if (status === 'active' && fillW > 12) {
+        const bandW = Math.max(10, Math.min(34, fillW * 0.34));
+        const centerX = lineW / 2 + fillW * shimmerPhase;
+        const xStart = Math.max(lineW / 2, centerX - bandW / 2);
+        const xEnd = Math.min(lineW / 2 + fillW, centerX + bandW / 2);
+        if (xEnd - xStart > 2) {
+          cr.setSourceRGBA(1, 1, 1, 0.95);
+          cr.moveTo(xStart, cy);
+          cr.lineTo(xEnd, cy);
+          cr.stroke();
+        }
+      }
+    },
+    false,
+  );
+
+  return {
+    actor,
+    update(next: DownloadEntrySnapshot): void {
+      current = next;
+      shimmerPhase = (shimmerPhase + 0.17) % 1;
+      actor.style_class =
+        next.status === 'active'
+          ? 'nasu-download-shimmer-bar nasu-download-shimmer-bar--active'
+          : 'nasu-download-shimmer-bar';
+      actor.queue_repaint?.();
+    },
+  };
+}
+
 function createFileTrayDropZone(
   env: NookWidgetRenderEnv,
   view: FileTraySurfaceSnapshot,
-): GjsActorLike {
+): { readonly actor: GjsActorLike; update: (next: FileTraySurfaceSnapshot) => void } {
   const { modules, expanded } = env;
   const LabelCtor = modules.St.Label;
   const IconCtor = modules.St.Icon;
   const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
   const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
+
+  let currentView = view;
 
   const dropZone = new modules.St.BoxLayout({
     style_class: view.isDragOver
@@ -2717,13 +2935,13 @@ function createFileTrayDropZone(
       }),
     );
   }
+  let hintLabel: GjsActorLike | undefined;
   if (LabelCtor) {
-    dropZone.add_child?.(
-      new LabelCtor({
-        style_class: 'nasu-dropzone-label',
-        text: clampText(view.dropHintLabel, expanded ? 64 : 26),
-      }),
-    );
+    hintLabel = new LabelCtor({
+      style_class: 'nasu-dropzone-label',
+      text: clampText(view.dropHintLabel, expanded ? 64 : 26),
+    });
+    dropZone.add_child?.(hintLabel);
   }
 
   // GNOME Shell DND target delegate supporting file drops (text/uri-list / source.uris / filePath).
@@ -2731,62 +2949,146 @@ function createFileTrayDropZone(
     handleDragOver(source: unknown): number {
       const paths = parseDroppedUriList(source);
       const acceptable = paths.length > 0;
-      view.onDragOverChange(acceptable);
+      currentView.onDragOverChange(acceptable);
       return acceptable ? 2 : 0;
     },
     acceptDrop(source: unknown): boolean {
       const paths = parseDroppedUriList(source);
-      view.onDragOverChange(false);
+      currentView.onDragOverChange(false);
       if (paths.length === 0) {
         return false;
       }
-      view.onDropFiles(paths);
+      currentView.onDropFiles(paths);
       return true;
     },
   };
 
-  return dropZone;
+  connectSignal(dropZone, env.signals, 'leave-event', () => {
+    if (currentView.isDragOver) {
+      currentView.onDragOverChange(false);
+    }
+    return modules.Clutter?.EVENT_PROPAGATE ?? false;
+  });
+
+  return {
+    actor: dropZone,
+    update(next: FileTraySurfaceSnapshot): void {
+      currentView = next;
+      dropZone.style_class = next.isDragOver
+        ? 'nasu-tray-dropzone nasu-tray-dropzone--active'
+        : 'nasu-tray-dropzone';
+      if (hintLabel) {
+        hintLabel.text = clampText(next.dropHintLabel, expanded ? 64 : 26);
+      }
+    },
+  };
 }
 
 function populateFileTrayCard(
   env: NookWidgetRenderEnv,
   card: GjsActorLike,
   view: FileTraySurfaceSnapshot,
-): void {
+): (next: FileTraySurfaceSnapshot) => void {
   const { modules, translate, expanded } = env;
   const LabelCtor = modules.St.Label;
+  const IconCtor = modules.St.Icon;
   const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
+  const vertical = modules.Clutter?.Orientation?.VERTICAL ?? 1;
+  const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
 
-  appendCardHeader(
-    env,
-    card,
-    'folder-download-symbolic',
-    translate('File Tray'),
-    view.downloads.length > 0 ? `${view.downloads.length}` : undefined,
-  );
+  const badgeText =
+    view.trayItems.length > 0 && view.downloads.length > 0
+      ? `${view.trayItems.length} · ${view.downloads.length}`
+      : view.trayItems.length > 0
+        ? `${view.trayItems.length} ${translate('files')}`
+        : view.downloads.length > 0
+          ? `${view.downloads.length}`
+          : undefined;
+
+  appendCardHeader(env, card, 'folder-download-symbolic', translate('File Tray'), badgeText);
 
   // Dashed DropArea for DND
-  card.add_child?.(createFileTrayDropZone(env, view));
+  const dropZoneHandle = createFileTrayDropZone(env, view);
+  card.add_child?.(dropZoneHandle.actor);
 
   const maxItems = expanded ? 5 : 1;
   if (view.trayItems.length > 0) {
+    const chipsList = new modules.St.BoxLayout({
+      style_class: 'nasu-tray-chips-list',
+      orientation: vertical,
+      x_expand: true,
+      can_focus: false,
+    });
     for (const item of view.trayItems.slice(0, maxItems)) {
-      const row = new modules.St.BoxLayout({
-        style_class: 'nasu-device-row',
+      const chip = new modules.St.BoxLayout({
+        style_class: 'nasu-tray-file-chip',
         orientation: horizontal,
+        reactive: true,
+        track_hover: true,
+        x_expand: true,
+        can_focus: false,
+        ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+      });
+
+      // Expose file URI delegate for drag-out to external applications when DND is active.
+      const fileUri = toFileUri(item.path);
+      chip._delegate = {
+        filePath: item.path,
+        uri: fileUri,
+        uris: [fileUri],
+        uriList: `${fileUri}\r\n`,
+        getDragActor(): GjsActorLike {
+          const dragLabel = LabelCtor
+            ? new LabelCtor({
+                style_class: 'nasu-tray-drag-ghost',
+                text: clampText(item.name, 28),
+              })
+            : new modules.St.BoxLayout({ style_class: 'nasu-tray-drag-ghost' });
+          return dragLabel;
+        },
+      };
+
+      if (IconCtor) {
+        chip.add_child?.(
+          new IconCtor({
+            icon_name: resolveFileTypeIconName(item.name),
+            style_class: 'nasu-tray-chip-icon',
+            icon_size: expanded ? 16 : 13,
+          }),
+        );
+      }
+
+      const infoCol = new modules.St.BoxLayout({
+        style_class: 'nasu-tray-chip-info',
+        orientation: vertical,
         x_expand: true,
         can_focus: false,
       });
       if (LabelCtor) {
-        row.add_child?.(
+        infoCol.add_child?.(
           new LabelCtor({
-            style_class: 'nasu-item-title',
-            text: clampText(item.name, expanded ? 36 : 16),
+            style_class: 'nasu-tray-chip-name nasu-item-title',
+            text: clampText(item.name, expanded ? 32 : 16),
             x_expand: true,
           }),
         );
+        const shortDir = shortenDirectoryPath(item.directoryPath);
+        const metaParts = [item.sizeLabel, shortDir].filter(
+          (part): part is string => typeof part === 'string' && part.length > 0,
+        );
+        if (expanded && metaParts.length > 0) {
+          infoCol.add_child?.(
+            new LabelCtor({
+              style_class: 'nasu-tray-chip-meta',
+              text: clampText(metaParts.join(' · '), 44),
+              x_expand: true,
+            }),
+          );
+        }
       }
-      row.add_child?.(
+      chip.add_child?.(infoCol);
+
+      chip.add_child?.(
         createActionButton(env, {
           styleClass: 'nasu-mini-btn',
           iconName: 'document-open-symbolic',
@@ -2794,7 +3096,17 @@ function populateFileTrayCard(
           onClick: () => view.onOpenPath(item.path),
         }),
       );
-      row.add_child?.(
+      if (expanded) {
+        chip.add_child?.(
+          createActionButton(env, {
+            styleClass: 'nasu-mini-btn',
+            iconName: 'folder-open-symbolic',
+            accessibleName: translate('Open folder'),
+            onClick: () => view.onOpenFolder(item.path),
+          }),
+        );
+      }
+      chip.add_child?.(
         createActionButton(env, {
           styleClass: 'nasu-mini-btn',
           iconName: 'edit-delete-symbolic',
@@ -2802,9 +3114,12 @@ function populateFileTrayCard(
           onClick: () => view.onRemoveTrayFile(item.path),
         }),
       );
-      card.add_child?.(row);
+      chipsList.add_child?.(chip);
     }
+    card.add_child?.(chipsList);
   }
+
+  const downloadHandles = new Map<string, DownloadProgressVisualHandle>();
 
   if (view.downloads.length === 0) {
     if (LabelCtor && expanded) {
@@ -2816,22 +3131,78 @@ function populateFileTrayCard(
       );
     }
   } else {
+    const downloadsList = new modules.St.BoxLayout({
+      style_class: 'nasu-downloads-list',
+      orientation: vertical,
+      x_expand: true,
+      can_focus: false,
+    });
     for (const dl of view.downloads.slice(0, maxItems)) {
+      const isActive =
+        dl.status === 'active' || (dl.status === undefined && dl.progressRatio !== 1);
       const row = new modules.St.BoxLayout({
-        style_class: 'nasu-device-row',
+        style_class: isActive
+          ? 'nasu-device-row nasu-download-row nasu-download-row--active'
+          : 'nasu-device-row nasu-download-row',
         orientation: horizontal,
         x_expand: true,
         can_focus: false,
+        ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
       });
-      if (LabelCtor) {
+
+      if (IconCtor) {
         row.add_child?.(
-          new LabelCtor({
-            style_class: 'nasu-item-title',
-            text: clampText(dl.fileName, expanded ? 34 : 15),
-            x_expand: true,
+          new IconCtor({
+            icon_name: resolveFileTypeIconName(dl.fileName),
+            style_class: 'nasu-download-file-icon',
+            icon_size: expanded ? 15 : 13,
           }),
         );
       }
+
+      const ring = createDownloadProgressRingActor(env, dl);
+      row.add_child?.(ring.actor);
+
+      const metaCol = new modules.St.BoxLayout({
+        style_class: 'nasu-download-meta-col',
+        orientation: vertical,
+        x_expand: true,
+        can_focus: false,
+      });
+
+      let metaLabel: GjsActorLike | undefined;
+      if (LabelCtor) {
+        const titleRow = new modules.St.BoxLayout({
+          style_class: 'nasu-download-title-row',
+          orientation: horizontal,
+          x_expand: true,
+          can_focus: false,
+        });
+        titleRow.add_child?.(
+          new LabelCtor({
+            style_class: 'nasu-item-title',
+            text: clampText(dl.fileName, expanded ? 30 : 14),
+            x_expand: true,
+          }),
+        );
+        const pctSuffix =
+          dl.progressRatio !== null && Number.isFinite(dl.progressRatio)
+            ? `${Math.round(clampUnit(dl.progressRatio) * 100)}%`
+            : dl.statusLabel;
+        metaLabel = new LabelCtor({
+          style_class: 'nasu-download-progress-label',
+          text: expanded ? `${pctSuffix} · ${dl.progressLabel}` : pctSuffix,
+        });
+        titleRow.add_child?.(metaLabel);
+        metaCol.add_child?.(titleRow);
+      }
+
+      const shimmerWidth = expanded ? 280 : 96;
+      const shimmer = createDownloadShimmerBarActor(env, dl, shimmerWidth);
+      metaCol.add_child?.(shimmer.actor);
+
+      row.add_child?.(metaCol);
+
       row.add_child?.(
         createActionButton(env, {
           styleClass: 'nasu-mini-btn',
@@ -2848,8 +3219,26 @@ function populateFileTrayCard(
           onClick: () => view.onOpenFolder(dl.path),
         }),
       );
-      card.add_child?.(row);
+      downloadsList.add_child?.(row);
+
+      downloadHandles.set(dl.id, {
+        ringActor: ring.actor,
+        shimmerActor: shimmer.actor,
+        ...(metaLabel ? { metaLabel } : {}),
+        update(nextDl: DownloadEntrySnapshot): void {
+          ring.update(nextDl);
+          shimmer.update(nextDl);
+          if (metaLabel) {
+            const pct =
+              nextDl.progressRatio !== null && Number.isFinite(nextDl.progressRatio)
+                ? `${Math.round(clampUnit(nextDl.progressRatio) * 100)}%`
+                : nextDl.statusLabel;
+            metaLabel.text = expanded ? `${pct} · ${nextDl.progressLabel}` : pct;
+          }
+        },
+      });
     }
+    card.add_child?.(downloadsList);
   }
 
   if (expanded) {
@@ -2878,6 +3267,13 @@ function populateFileTrayCard(
     }
     card.add_child?.(footerRow);
   }
+
+  return (nextView: FileTraySurfaceSnapshot): void => {
+    dropZoneHandle.update(nextView);
+    for (const dl of nextView.downloads) {
+      downloadHandles.get(dl.id)?.update(dl);
+    }
+  };
 }
 
 export function createInteractiveWidgetCard(
@@ -2984,8 +3380,17 @@ export function createInteractiveWidgetCard(
       if (!view) {
         return null;
       }
-      populateFileTrayCard(env, card, view);
-      return { widgetId, actor: card, update: () => {} };
+      const updateTray = populateFileTrayCard(env, card, view);
+      return {
+        widgetId,
+        actor: card,
+        update(nextProvider: NookWidgetSurfaceProvider): void {
+          const next = nextProvider.getFileTrayView();
+          if (next) {
+            updateTray(next);
+          }
+        },
+      };
     }
     default:
       return null;
