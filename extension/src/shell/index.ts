@@ -115,6 +115,8 @@ export {
   type StatusBarRuntimeInfo,
 } from './surface-adapter.js';
 
+export const HOVER_TO_CLICK_PIN_WINDOW_MS = 300 as const;
+
 export interface ShellCoordinatorDeps {
   readonly scope: LifecycleScope;
   readonly bus: IslandStateBus;
@@ -140,6 +142,7 @@ export interface ShellCoordinator extends Disposable {
   setMonitors(monitors: readonly MonitorGeometry[]): void;
   handlePointerMove(pointerX: number, pointerY: number): HoverZoneSnapshot;
   handlePointerLeave(): HoverZoneSnapshot;
+  handleTopBarPointerLeave(): void;
   scheduleHoverLeaveCollapse(graceMs?: number): void;
   cancelHoverLeaveCollapse(): void;
   handleKeyPress(keyName: string): boolean;
@@ -236,6 +239,9 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     }),
   );
 
+  const nowFn = deps.now ?? (() => Date.now());
+  let lastHoverOpenedAtMs = -Infinity;
+
   const hover = coordinatorScope.track(
     createHoverZoneController({
       scope: coordinatorScope,
@@ -244,6 +250,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       getTopPanelHeight: () => surfaceAdapter.getTopPanelHeight?.(),
       onExpandNook: () => {
         if (!disposed) {
+          lastHoverOpenedAtMs = nowFn();
           nook.setMode('nook', 'hover');
         }
       },
@@ -458,6 +465,20 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       return hover.handlePointerLeave();
     },
 
+    handleTopBarPointerLeave(): void {
+      if (disposed) {
+        return;
+      }
+      if (nook.isOpen()) {
+        if (hover.getSnapshot().nookExpandedByHover) {
+          hover.scheduleLeaveCollapse(DEFAULT_HOVER_LEAVE_GRACE_MS);
+        }
+        return;
+      }
+      hover.handlePointerLeave();
+      renderAll();
+    },
+
     scheduleHoverLeaveCollapse(graceMs?: number): void {
       hover.scheduleLeaveCollapse(graceMs ?? DEFAULT_HOVER_LEAVE_GRACE_MS);
     },
@@ -520,6 +541,19 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
         return nook.getMode();
       }
       if (nook.isOpen()) {
+        // If hover dwell just opened Nook right before the user clicked the center pill
+        // to open it, promote Nook to click-pinned instead of slamming it shut.
+        if (
+          hover.getSnapshot().nookExpandedByHover &&
+          nowFn() - lastHoverOpenedAtMs < HOVER_TO_CLICK_PIN_WINDOW_MS
+        ) {
+          hover.pinNookOpen();
+          if (target && nook.getMode() !== target) {
+            nook.setMode(target, 'pill-click');
+          }
+          renderAll();
+          return nook.getMode();
+        }
         if (nook.isEditMode()) {
           nook.setEditMode(false);
         }
@@ -528,8 +562,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
         renderAll();
         return nook.getMode();
       }
-      hover.cancelPendingDwell();
-      hover.cancelLeaveCollapse();
+      hover.pinNookOpen();
       const next = nook.setMode(target ?? 'nook', 'pill-click');
       renderAll();
       return next;
@@ -555,7 +588,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       if (next === 'closed') {
         hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
       } else {
-        hover.cancelLeaveCollapse();
+        hover.pinNookOpen();
       }
       renderAll();
       return next;

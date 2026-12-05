@@ -651,3 +651,8 @@
 .nasu-hud-value--warning {
   color: rgba(235, 110, 96, 0.96);
 }
+
+.nasu-nook-backdrop {
+  background-color: rgba(0, 0, 0, 0.01);
+  border: none;
+}

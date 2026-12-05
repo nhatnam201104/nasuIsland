@@ -481,6 +481,16 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         attachContext?.coordinator.closeNook('close-button');
       }
     },
+    onOutsideClick: () => {
+      if (!disposed) {
+        attachContext?.coordinator.handleOutsideClick();
+      }
+    },
+    onTopBarPointerLeave: () => {
+      if (!disposed) {
+        attachContext?.coordinator.handleTopBarPointerLeave();
+      }
+    },
     onOpenPreferences: () => {
       if (!disposed) {
         attachContext?.coordinator.closeNook('programmatic');
@@ -588,10 +598,19 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     }
 
     if (eventType === buttonPressType) {
+      const coords = event.get_coords?.();
       if (!coordinator.nook.isOpen()) {
+        if (coords) {
+          const [clickX, clickY] = coords;
+          const insideAnyBar = coordinator
+            .getMonitorLayouts()
+            .some((layout) => pointInBounds(clickX, clickY, layout.barBounds));
+          if (insideAnyBar) {
+            coordinator.hover.cancelPendingDwell();
+          }
+        }
         return propagate;
       }
-      const coords = event.get_coords?.();
       if (!coords) {
         return propagate;
       }

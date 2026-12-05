@@ -108,6 +108,7 @@ export interface GjsActorLike {
   accessible_name?: string;
   style?: string;
   reactive?: boolean;
+  hover?: boolean;
   can_focus?: boolean;
   opacity?: number;
   scale_x?: number;
@@ -264,6 +265,8 @@ export interface GjsSurfaceAdapterOptions {
   readonly onSelectNookMode?: (mode: OpenNookMode) => void;
   readonly onToggleNookFromPill?: () => void;
   readonly onCloseNook?: () => void;
+  readonly onOutsideClick?: () => void;
+  readonly onTopBarPointerLeave?: () => void;
   readonly onOpenPreferences?: () => void;
   readonly onToggleOverview?: () => void;
   readonly onToggleQuickSettings?: () => void;
@@ -287,6 +290,9 @@ interface MountedBarTree {
   readonly root: GjsActorLike;
   affectsStruts: boolean;
   readonly signals: TrackedActorSignal[];
+  readonly leftBox?: GjsActorLike;
+  readonly centerBox?: GjsActorLike;
+  readonly rightBox?: GjsActorLike;
   readonly workspacePill?: GjsActorLike;
   readonly workspaceLabel?: GjsActorLike;
   readonly activeAppLabel?: GjsActorLike;
@@ -307,6 +313,7 @@ interface MountedBarTree {
 }
 
 interface MountedNookTree {
+  readonly backdrop?: GjsActorLike;
   readonly root: GjsActorLike;
   readonly tabsRow: GjsActorLike;
   readonly daemonStatusPill?: GjsActorLike;
@@ -582,6 +589,9 @@ export function createGjsShellSurfaceAdapter(
     nookTree = null;
     disconnectSignals(current.bodySignals);
     disconnectSignals(current.staticSignals);
+    if (current.backdrop) {
+      safeRemoveChromeAndDestroy(current.backdrop);
+    }
     safeRemoveChromeAndDestroy(current.root);
     clearReportedNookBounds();
   };
@@ -591,6 +601,10 @@ export function createGjsShellSurfaceAdapter(
     if (!nookTree) {
       nookIsVisiblyOpen = false;
       return;
+    }
+    if (nookTree.backdrop) {
+      nookTree.backdrop.reactive = false;
+      nookTree.backdrop.visible = false;
     }
     const root = nookTree.root;
     const easeFn = root.ease;
@@ -651,6 +665,17 @@ export function createGjsShellSurfaceAdapter(
     });
 
     const signals: TrackedActorSignal[] = [];
+    if (typeof root.connect === 'function' && options.onTopBarPointerLeave) {
+      const leaveHandler = options.onTopBarPointerLeave;
+      signals.push({
+        actor: root,
+        id: root.connect('notify::hover', () => {
+          if (root.hover === false) {
+            leaveHandler();
+          }
+        }),
+      });
+    }
     const LabelCtor = modules.St.Label;
     const ButtonCtor = modules.St.Button;
     const IconCtor = modules.St.Icon;
@@ -663,7 +688,7 @@ export function createGjsShellSurfaceAdapter(
     const leftBox = new modules.St.BoxLayout({
       style_class: 'nasu-top-bar-left',
       orientation: horizontalOrientation,
-      x_expand: true,
+      clip_to_allocation: true,
       can_focus: false,
       ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
     });
@@ -704,12 +729,13 @@ export function createGjsShellSurfaceAdapter(
     leftBox.add_child?.(workspacePill);
     leftBox.add_child?.(activeAppLabel);
 
-    // Center cluster: Interactive Dynamic Island Pill button
+    // Center cluster: Interactive Dynamic Island Pill button (true screen-center)
     const centerBox = new modules.St.BoxLayout({
       style_class: 'nasu-top-bar-center',
       orientation: horizontalOrientation,
+      x_expand: true,
       can_focus: false,
-      ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+      ...(alignCenter !== undefined ? { x_align: alignCenter, y_align: alignCenter } : {}),
     });
 
     const islandInner = new modules.St.BoxLayout({
@@ -766,7 +792,7 @@ export function createGjsShellSurfaceAdapter(
     const rightBox = new modules.St.BoxLayout({
       style_class: 'nasu-top-bar-right',
       orientation: horizontalOrientation,
-      x_expand: true,
+      clip_to_allocation: true,
       can_focus: false,
       ...(alignEnd !== undefined ? { x_align: alignEnd } : {}),
       ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
@@ -774,7 +800,9 @@ export function createGjsShellSurfaceAdapter(
     const statusCluster = new modules.St.BoxLayout({
       style_class: 'nasu-status-cluster',
       orientation: horizontalOrientation,
+      x_expand: true,
       can_focus: false,
+      ...(alignEnd !== undefined ? { x_align: alignEnd } : {}),
       ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
     });
 
@@ -902,6 +930,9 @@ export function createGjsShellSurfaceAdapter(
       root,
       affectsStruts: desiredStruts,
       signals,
+      leftBox,
+      centerBox,
+      rightBox,
       workspacePill,
       workspaceLabel,
       activeAppLabel,
@@ -1204,12 +1235,39 @@ export function createGjsShellSurfaceAdapter(
       root.add_child?.(gridBox);
     }
 
+    let backdrop: GjsActorLike | undefined;
+    if (options.onOutsideClick) {
+      backdrop = new modules.St.BoxLayout({
+        style_class: 'nasu-nook-backdrop',
+        reactive: true,
+        can_focus: false,
+      });
+      // Keep actor opacity non-zero (CSS paints 0.01 alpha) so Clutter-18 picking
+      // reliably captures Wayland outside clicks above focused client windows.
+      backdrop.opacity = 255;
+      const outsideHandler = options.onOutsideClick;
+      if (typeof backdrop.connect === 'function') {
+        staticSignals.push({
+          actor: backdrop,
+          id: backdrop.connect('button-press-event', () => {
+            outsideHandler();
+            return true;
+          }),
+        });
+      }
+      modules.Main.layoutManager.addChrome(backdrop, {
+        affectsStruts: false,
+        trackFullscreen: true,
+      });
+    }
+
     modules.Main.layoutManager.addChrome(root, {
       affectsStruts: false,
       trackFullscreen: true,
     });
 
     nookTree = {
+      ...(backdrop ? { backdrop } : {}),
       root,
       tabsRow,
       daemonStatusPill,
@@ -1247,7 +1305,7 @@ export function createGjsShellSurfaceAdapter(
       (item) => item.visible || state.nook.grid.editMode,
     );
 
-    const panelWidth = Math.min(680, Math.max(360, activeLayout.monitor.width - 32));
+    const panelWidth = Math.min(720, Math.max(360, activeLayout.monitor.width - 32));
     const maxPanelHeight = Math.min(560, Math.max(320, activeLayout.monitor.height - 96));
     const panelHeight = computeNookPanelHeight(
       currentMode,
@@ -1261,6 +1319,19 @@ export function createGjsShellSurfaceAdapter(
     const desiredX = Math.round(activeLayout.centerSlot.centerX - panelWidth / 2);
     const panelX = Math.max(minX, Math.min(maxX, desiredX));
     const panelY = activeLayout.barBounds.y + activeLayout.barBounds.height + 6;
+
+    if (panel.backdrop) {
+      const backdropY = activeLayout.barBounds.y + activeLayout.barBounds.height;
+      const backdropHeight = Math.max(
+        1,
+        activeLayout.monitor.y + activeLayout.monitor.height - backdropY,
+      );
+      safeSetPosition(panel.backdrop, activeLayout.monitor.x, backdropY);
+      safeSetSize(panel.backdrop, activeLayout.monitor.width, backdropHeight);
+      panel.backdrop.opacity = 255;
+      panel.backdrop.reactive = true;
+      panel.backdrop.visible = true;
+    }
 
     panel.root.style_class =
       activeLayout.material === 'classic'
@@ -1338,9 +1409,12 @@ export function createGjsShellSurfaceAdapter(
           style_class: 'nasu-nook-grid-row',
           orientation: horizontalOrientation,
           x_expand: true,
-          homogeneous: pair.length === 2,
           can_focus: false,
         });
+        const rowLayout = (row as { layout_manager?: { homogeneous?: boolean } }).layout_manager;
+        if (pair.length === 2 && rowLayout && typeof rowLayout === 'object') {
+          rowLayout.homogeneous = true;
+        }
         for (const item of pair) {
           const cardClasses = ['nasu-nook-widget-card'];
           if (state.nook.grid.draggingId === item.id) {
@@ -1655,6 +1729,11 @@ export function createGjsShellSurfaceAdapter(
         tree.root.style_class = layout.styleClasses.join(' ');
         safeSetPosition(tree.root, layout.barBounds.x, layout.barBounds.y);
         safeSetSize(tree.root, layout.barBounds.width, layout.barBounds.height);
+        if (tree.leftBox && tree.rightBox) {
+          const sideWidth = Math.max(120, Math.floor(layout.barBounds.width * 0.32));
+          safeSetSize(tree.leftBox, sideWidth, layout.barBounds.height);
+          safeSetSize(tree.rightBox, sideWidth, layout.barBounds.height);
+        }
         tree.root.visible = layout.barVisible;
         updateBarTreeContent(tree, state, statusInfo);
       }

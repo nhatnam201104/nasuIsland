@@ -1269,6 +1269,7 @@ test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss
     public label?: string;
     public icon_name?: string;
     public accessible_name?: string;
+    public hover = false;
     public opacity = 255;
     public scale_x = 1;
     public scale_y = 1;
@@ -1536,6 +1537,68 @@ test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss
   assert.equal(app.coordinator.nook.isOpen(), true);
   displaySignals.emit('notify::focus-window');
   assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // 6b. Wayland transparent dismiss backdrop closes Nook on outside button-press-event and cleans up.
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  const backdrop = findActorByClass('nasu-nook-backdrop');
+  assert.ok(backdrop, 'Transparent Wayland dismiss backdrop must be mounted while Nook is open');
+  backdrop.emit('button-press-event');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  // 6c. Hover dwell immediately followed by center pill click pins Nook open (does not slam shut),
+  //     and subsequent pointer motion on center bar does not re-fire hover dwell while open.
+  timerDriver.fireNextTimeout(); // expire previous cooldown
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  timerDriver.fireNextTimeout();
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  assert.equal(app.coordinator.hover.getSnapshot().nookExpandedByHover, true);
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), true, 'Click immediately after hover dwell must pin Nook open');
+  assert.equal(app.coordinator.hover.getSnapshot().nookExpandedByHover, false);
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [962, 12] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.hover.getSnapshot().centerDwellPending, false);
+  // Second pill click closes pinned Nook immediately.
+  pillBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isOpen(), false);
+  // Even after the 350ms cooldown expires, nudging inside center zone MUST NOT bounce Nook open
+  // until the pointer leaves the center zone first.
+  timerDriver.fireNextTimeout();
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [961, 14] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(
+    app.coordinator.hover.getSnapshot().centerDwellPending,
+    false,
+    'Pointer staying in center after pill close must not re-open Nook via hover',
+  );
+  // Exiting center zone via top-bar notify::hover=false (Wayland client window swallowing stage
+  // MOTION) re-arms hover, and BUTTON_PRESS on top bar cancels in-flight dwell.
+  const topBarRoot = findActorByClass('nasu-top-bar');
+  assert.ok(topBarRoot, 'topBar root actor must exist');
+  topBarRoot.hover = false;
+  topBarRoot.emit('notify::hover');
+  stageSignals.emit('captured-event', {
+    type: () => 3,
+    get_coords: () => [960, 10] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.hover.getSnapshot().centerDwellPending, true);
+  stageSignals.emit('captured-event', {
+    type: () => 6,
+    get_coords: () => [960, 16] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(
+    app.coordinator.hover.getSnapshot().centerDwellPending,
+    false,
+    'BUTTON_PRESS on top bar must cancel pending hover dwell before clicked fires',
+  );
 
   // 7. Timer tab works out of the box even when 'timer' is not in nook-widgets GSettings.
   app.coordinator.setNookMode('timer');
