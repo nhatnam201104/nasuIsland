@@ -7,8 +7,24 @@ export interface GIconLike {
   get_names?(): readonly string[];
 }
 
+export interface OsdMonitorLevelEntry {
+  readonly level?: number | null;
+  readonly maxLevel?: number | null;
+}
+
+export type OsdMonitorLevelsMap = Readonly<
+  Record<string, OsdMonitorLevelEntry | null | undefined>
+>;
+
 export interface OsdWindowManagerLike {
   show?(
+    monitorIndexOrIcon: number | GIconLike | string | null,
+    iconOrLabel?: GIconLike | string | null,
+    labelOrLevels?: string | OsdMonitorLevelsMap | null,
+    level?: number | null,
+    maxLevel?: number | null,
+  ): void;
+  showOne?(
     monitorIndex: number,
     icon: GIconLike | string | null,
     label?: string | null,
@@ -34,7 +50,9 @@ export interface InterceptedOsdEvent {
   readonly muted: boolean;
 }
 
-interface SavedMethodState<K extends 'show' | 'showAll'> {
+type SavedMethodKey = 'show' | 'showOne' | 'showAll';
+
+interface SavedMethodState<K extends SavedMethodKey> {
   readonly key: K;
   readonly hadOwnProperty: boolean;
   readonly descriptor: PropertyDescriptor | undefined;
@@ -81,7 +99,7 @@ export function detectOsdKind(iconName: string): OsdKind {
   return 'other';
 }
 
-function saveMethod<K extends 'show' | 'showAll'>(
+function saveMethod<K extends SavedMethodKey>(
   target: OsdWindowManagerLike,
   key: K,
 ): SavedMethodState<K> | null {
@@ -94,7 +112,7 @@ function saveMethod<K extends 'show' | 'showAll'>(
   return { key, hadOwnProperty, descriptor, originalFn };
 }
 
-function restoreMethod<K extends 'show' | 'showAll'>(
+function restoreMethod<K extends SavedMethodKey>(
   target: OsdWindowManagerLike,
   saved: SavedMethodState<K>,
 ): void {
@@ -105,28 +123,71 @@ function restoreMethod<K extends 'show' | 'showAll'>(
   delete target[saved.key];
 }
 
+interface ParsedMonitorLevelEntry {
+  readonly monitorIndex: number;
+  readonly level: number | null;
+  readonly maxLevel: number | null;
+}
+
+function extractGnome50MonitorLevels(levels: unknown): readonly ParsedMonitorLevelEntry[] {
+  if (typeof levels !== 'object' || levels === null || Array.isArray(levels)) {
+    return [];
+  }
+  const entries: ParsedMonitorLevelEntry[] = [];
+  for (const [key, rawEntry] of Object.entries(levels as Record<string, unknown>)) {
+    if (!/^\d+$/.test(key)) {
+      continue;
+    }
+    if (typeof rawEntry !== 'object' || rawEntry === null || Array.isArray(rawEntry)) {
+      continue;
+    }
+    const monitorIndex = Number.parseInt(key, 10);
+    if (!Number.isSafeInteger(monitorIndex) || monitorIndex < 0) {
+      continue;
+    }
+    const entry = rawEntry as OsdMonitorLevelEntry;
+    const level =
+      typeof entry.level === 'number' && Number.isFinite(entry.level) ? entry.level : null;
+    const maxLevel =
+      typeof entry.maxLevel === 'number' && Number.isFinite(entry.maxLevel)
+        ? entry.maxLevel
+        : null;
+    entries.push({ monitorIndex, level, maxLevel });
+  }
+  return entries;
+}
+
 export function createOsdInterceptorAdapter(
   manager: OsdWindowManagerLike | null,
 ): OsdInterceptorAdapter {
   let installed = false;
   let savedShow: SavedMethodState<'show'> | null = null;
+  let savedShowOne: SavedMethodState<'showOne'> | null = null;
   let savedShowAll: SavedMethodState<'showAll'> | null = null;
+  let forwardingDelegatedCall = false;
 
   const restore = (): void => {
     if (!installed || !manager) {
       installed = false;
       savedShow = null;
+      savedShowOne = null;
       savedShowAll = null;
+      forwardingDelegatedCall = false;
       return;
     }
     if (savedShow) {
       restoreMethod(manager, savedShow);
       savedShow = null;
     }
+    if (savedShowOne) {
+      restoreMethod(manager, savedShowOne);
+      savedShowOne = null;
+    }
     if (savedShowAll) {
       restoreMethod(manager, savedShowAll);
       savedShowAll = null;
     }
+    forwardingDelegatedCall = false;
     installed = false;
   };
 
@@ -171,15 +232,59 @@ export function createOsdInterceptorAdapter(
       };
 
       savedShow = saveMethod(manager, 'show');
+      savedShowOne = saveMethod(manager, 'showOne');
       savedShowAll = saveMethod(manager, 'showAll');
 
-      if (!savedShow && !savedShowAll) {
+      if (!savedShow && !savedShowOne && !savedShowAll) {
         return false;
       }
 
       if (savedShow) {
         const originalShow = savedShow.originalFn;
-        manager.show = function patchedShow(
+        manager.show = function patchedShow(...args: unknown[]): void {
+          if (forwardingDelegatedCall) {
+            if (originalShow) {
+              Reflect.apply(originalShow, this, args);
+            }
+            return;
+          }
+
+          const [arg0, arg1, arg2, arg3, arg4] = args;
+          if (typeof arg0 === 'number') {
+            if (
+              handleCall(
+                arg0,
+                (arg1 ?? null) as GIconLike | string | null,
+                typeof arg2 === 'string' ? arg2 : null,
+                typeof arg3 === 'number' ? arg3 : null,
+                typeof arg4 === 'number' ? arg4 : null,
+              )
+            ) {
+              return;
+            }
+            if (originalShow) {
+              Reflect.apply(originalShow, this, args);
+            }
+            return;
+          }
+
+          const icon = (arg0 ?? null) as GIconLike | string | null;
+          const label = typeof arg1 === 'string' ? arg1 : null;
+          const monitorEntries = extractGnome50MonitorLevels(arg2);
+          for (const entry of monitorEntries) {
+            if (handleCall(entry.monitorIndex, icon, label, entry.level, entry.maxLevel)) {
+              return;
+            }
+          }
+          if (originalShow) {
+            Reflect.apply(originalShow, this, args);
+          }
+        };
+      }
+
+      if (savedShowOne) {
+        const originalShowOne = savedShowOne.originalFn;
+        manager.showOne = function patchedShowOne(
           monitorIndex: number,
           icon: GIconLike | string | null,
           label?: string | null,
@@ -189,7 +294,12 @@ export function createOsdInterceptorAdapter(
           if (handleCall(monitorIndex, icon, label, level, maxLevel)) {
             return;
           }
-          originalShow?.call(this, monitorIndex, icon, label, level, maxLevel);
+          forwardingDelegatedCall = true;
+          try {
+            originalShowOne?.call(this, monitorIndex, icon, label, level, maxLevel);
+          } finally {
+            forwardingDelegatedCall = false;
+          }
         };
       }
 
@@ -204,7 +314,12 @@ export function createOsdInterceptorAdapter(
           if (handleCall(null, icon, label, level, maxLevel)) {
             return;
           }
-          originalShowAll?.call(this, icon, label, level, maxLevel);
+          forwardingDelegatedCall = true;
+          try {
+            originalShowAll?.call(this, icon, label, level, maxLevel);
+          } finally {
+            forwardingDelegatedCall = false;
+          }
         };
       }
 

@@ -56,8 +56,10 @@ export {
   computeMonitorShellLayout,
   DEFAULT_DUAL_MONITORS,
   DEFAULT_ISLAND_CORE_WIDTH_PX,
+  DEFAULT_SLIDE_BELOW_PANEL_HEIGHT_PX,
   findMonitorAtPoint,
   resolveEnabledMonitors,
+  resolveMonitorTopBarOffsetY,
   SEAMLESS_TOP_BAR_HEIGHT_PX,
   SEAMLESS_TOP_BAR_SIDE_MARGIN_PX,
   type MonitorGeometry,
@@ -69,6 +71,7 @@ export {
   createHeadlessShellSurfaceAdapter,
   loadGjsShellRuntimeModules,
   type GjsActorLike,
+  type GjsClutterOrientationLike,
   type GjsLayoutManagerLike,
   type GjsShellRuntimeModules,
   type GjsStBoxLayoutCtor,
@@ -202,6 +205,7 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       scope: coordinatorScope,
       getSettings: () => deps.bus.getSnapshot().settings,
       getMonitors: getEnabledMonitors,
+      getTopPanelHeight: () => surfaceAdapter.getTopPanelHeight?.(),
       onExpandNook: () => {
         if (!disposed) {
           nook.setMode('nook', 'hover');
@@ -222,11 +226,12 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
     const enabled = resolveEnabledMonitors(allMonitors, settings.enabledMonitors);
     const mode = deps.bus.getSnapshot().mode;
     const hoverSnap = hover.getSnapshot();
+    const topPanelHeight = surfaceAdapter.getTopPanelHeight?.();
     return enabled.map((monitor) => {
       const revealedForMonitor =
         hoverSnap.seamlessBarRevealed &&
         (hoverSnap.activeMonitor === null || hoverSnap.activeMonitor === monitor.connector);
-      return computeMonitorShellLayout(monitor, settings, mode, revealedForMonitor);
+      return computeMonitorShellLayout(monitor, settings, mode, revealedForMonitor, topPanelHeight);
     });
   };
 

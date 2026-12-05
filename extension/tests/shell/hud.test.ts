@@ -9,10 +9,14 @@ import {
   computeBrightnessHudState,
   computeVolumeHudState,
   createHudController,
+  createOsdInterceptorAdapter,
   HUD_DEFAULT_HIDE_DELAY_MS,
+  snapBrightnessToFineGrid,
   stepBrightness,
   VOLUME_PILL_COUNT,
   type GIconLike,
+  type InterceptedOsdEvent,
+  type OsdMonitorLevelsMap,
   type OsdWindowManagerLike,
 } from '../../src/hud/index.js';
 
@@ -187,4 +191,133 @@ test('HudController OSD adapter: intercepts volume/brightness, passes other OSDs
   scope.dispose();
   assert.equal(scope.activeCount, 0);
   assert.equal(timerDriver.timeouts.size, 0);
+});
+
+test('OSD adapter GNOME Shell 50.1: intercepts 3-arg show(icon, label, levels) and showOne() without double-triggering, and restores all methods', () => {
+  const timerDriver = new HudTimerDriver();
+  const scope = new LifecycleScope(timerDriver);
+  const bus = new SimpleIslandStateBus(DEFAULT_SETTINGS_SNAPSHOT);
+
+  const originalShowCalls: unknown[][] = [];
+  const originalShowOneCalls: unknown[][] = [];
+  let hideAllCount = 0;
+
+  class Gnome50OsdManager implements OsdWindowManagerLike {
+    public show(
+      icon: number | GIconLike | string | null,
+      label?: GIconLike | string | null,
+      levels?: string | OsdMonitorLevelsMap | null,
+    ): void {
+      originalShowCalls.push([icon, label, levels]);
+    }
+
+    public showOne(
+      monitorIndex: number,
+      icon: GIconLike | string | null,
+      label?: string | null,
+      level?: number | null,
+      maxLevel?: number | null,
+    ): void {
+      originalShowOneCalls.push([monitorIndex, icon, label, level, maxLevel]);
+      // Real GNOME Shell 50.1 osdWindow.js delegates showOne -> this.show(icon, label, { [monitorIndex]: ... }).
+      this.show(icon, label ?? null, { [monitorIndex]: { level: level ?? null, maxLevel: maxLevel ?? null } });
+    }
+
+    public showAll(
+      _icon: GIconLike | string | null,
+      _label?: string | null,
+      _level?: number | null,
+      _maxLevel?: number | null,
+    ): void {
+      // Unused in this test.
+    }
+
+    public hideAll(): void {
+      hideAllCount += 1;
+    }
+  }
+
+  const osdManager = new Gnome50OsdManager();
+  const originalShow = osdManager.show;
+  const originalShowOne = osdManager.showOne;
+  const originalShowAll = osdManager.showAll;
+
+  // 1. Direct adapter test: verify exact event payload & single-call guarantee on showOne delegation.
+  const interceptedEvents: InterceptedOsdEvent[] = [];
+  const adapter = createOsdInterceptorAdapter(osdManager);
+  assert.equal(
+    adapter.install((event) => {
+      interceptedEvents.push(event);
+      return true;
+    }),
+    true,
+  );
+
+  // GNOME Shell 50.1 brightnessManager.js style: show(gicon, null, { 0: { level: 0.65, maxLevel: 1 } }).
+  const brightnessIcon: GIconLike = { to_string: () => 'display-brightness-symbolic' };
+  osdManager.show(brightnessIcon, null, { 0: { level: 0.65, maxLevel: 1 } });
+  assert.equal(originalShowCalls.length, 0);
+  assert.equal(hideAllCount, 1);
+  assert.equal(interceptedEvents.length, 1);
+  assert.equal(interceptedEvents[0]?.kind, 'brightness');
+  assert.equal(interceptedEvents[0]?.monitorIndex, 0);
+  assert.equal(interceptedEvents[0]?.level, 0.65);
+  assert.equal(interceptedEvents[0]?.maxLevel, 1);
+
+  // Empty levels map or null passes straight through to originalShow.
+  osdManager.show(brightnessIcon, null, {});
+  osdManager.show(brightnessIcon, null, null);
+  assert.equal(originalShowCalls.length, 2);
+  assert.equal(interceptedEvents.length, 1);
+
+  // GNOME Shell 50.1 showOne(1, gicon, null, 0.4, 1) -> intercepted exactly ONCE (no double call via this.show).
+  osdManager.showOne(1, brightnessIcon, null, 0.4, 1);
+  assert.equal(originalShowOneCalls.length, 0);
+  assert.equal(originalShowCalls.length, 2);
+  assert.equal(hideAllCount, 2);
+  assert.equal(interceptedEvents.length, 2);
+  assert.equal(interceptedEvents[1]?.kind, 'brightness');
+  assert.equal(interceptedEvents[1]?.monitorIndex, 1);
+  assert.equal(interceptedEvents[1]?.level, 0.4);
+
+  // Unrelated OSD via showOne passes through originalShowOne -> originalShow cleanly without triggering onIntercept.
+  const kbdIcon: GIconLike = { to_string: () => 'input-keyboard-symbolic' };
+  osdManager.showOne(1, kbdIcon, 'vi', null, null);
+  assert.equal(originalShowOneCalls.length, 1);
+  assert.equal(originalShowCalls.length, 3);
+  assert.equal(interceptedEvents.length, 2);
+
+  // restore() returns exact original prototype methods with zero wrapper own-properties left behind.
+  adapter.restore();
+  assert.equal(adapter.isInstalled(), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(osdManager, 'show'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(osdManager, 'showOne'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(osdManager, 'showAll'), false);
+  assert.equal(osdManager.show, originalShow);
+  assert.equal(osdManager.showOne, originalShowOne);
+  assert.equal(osdManager.showAll, originalShowAll);
+
+  // 2. End-to-end HudController check with GNOME Shell 50.1 brightnessManager.js call.
+  const hud = scope.track(
+    createHudController(bus, {
+      scope,
+      osdManager,
+      hideDelayMs: HUD_DEFAULT_HIDE_DELAY_MS,
+    }),
+  );
+  hud.sync();
+  const callsBeforeHud = originalShowCalls.length;
+  osdManager.show(brightnessIcon, null, { 0: { level: 0.65, maxLevel: 1 } });
+  assert.equal(originalShowCalls.length, callsBeforeHud);
+  const active = hud.getActiveHud();
+  assert.equal(active?.kind, 'brightness');
+  if (active?.kind === 'brightness') {
+    assert.equal(active.level, snapBrightnessToFineGrid(0.65));
+  }
+
+  hud.dispose();
+  assert.equal(osdManager.show, originalShow);
+  assert.equal(osdManager.showOne, originalShowOne);
+  assert.equal(osdManager.showAll, originalShowAll);
+  scope.dispose();
 });

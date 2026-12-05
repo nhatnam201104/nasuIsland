@@ -6,6 +6,7 @@ import type { NookControllerSnapshot, OpenNookMode } from '../nook/index.js';
 import type { HoverZoneSnapshot } from './hover-zone.js';
 import {
   DEFAULT_DUAL_MONITORS,
+  SEAMLESS_TOP_BAR_HEIGHT_PX,
   type MonitorGeometry,
   type MonitorShellLayout,
   type SeamlessBarSlotLayout,
@@ -24,6 +25,7 @@ export interface ShellRenderState {
 export interface ShellSurfaceAdapter extends Disposable {
   getMonitors(): readonly MonitorGeometry[];
   setMonitors?(monitors: readonly MonitorGeometry[]): void;
+  getTopPanelHeight?(): number;
   render(state: ShellRenderState): void;
   getMountedConnectors(): readonly string[];
 }
@@ -119,10 +121,18 @@ export interface GjsLayoutManagerLike {
     readonly geometry_scale?: number;
   }[];
   readonly primaryIndex: number;
+  readonly panelBox?: {
+    readonly height?: number;
+  } | null;
   addChrome(actor: GjsActorLike, params?: Record<string, boolean>): void;
   removeChrome(actor: GjsActorLike): void;
   connect?(signalName: string, handler: (...args: unknown[]) => unknown): number;
   disconnect?(connectionId: number): void;
+}
+
+export interface GjsClutterOrientationLike {
+  readonly HORIZONTAL?: number;
+  readonly VERTICAL?: number;
 }
 
 export interface GjsStBoxLayoutCtor {
@@ -146,6 +156,9 @@ export interface GjsShellRuntimeModules {
   readonly Main: {
     readonly layoutManager: GjsLayoutManagerLike;
   };
+  readonly Clutter?: {
+    readonly Orientation?: GjsClutterOrientationLike;
+  };
 }
 
 export interface StatusBarRuntimeInfo {
@@ -158,6 +171,7 @@ export interface StatusBarRuntimeInfo {
 
 export interface GjsSurfaceAdapterOptions {
   readonly connectorResolver?: (monitorIndex: number) => string;
+  readonly getTopPanelHeight?: () => number;
   readonly getStatusBarInfo?: () => StatusBarRuntimeInfo;
   readonly getWidgetSummary?: (widgetId: string) => string;
   readonly translate?: (msgid: string) => string;
@@ -195,6 +209,7 @@ interface MountedNookTree {
 
 export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModules | null> {
   const stSpecifier = ['gi:', '//St'].join('');
+  const clutterSpecifier = ['gi:', '//Clutter'].join('');
   const mainSpecifier = ['resource:', '///org/gnome/shell/ui/main.js'].join('');
   try {
     const stMod = (await import(stSpecifier)) as { default?: GjsShellRuntimeModules['St'] };
@@ -202,9 +217,13 @@ export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModul
     if (!stMod.default || !mainMod.layoutManager) {
       return null;
     }
+    const clutterMod = await import(clutterSpecifier)
+      .then((mod) => (mod as { default?: GjsShellRuntimeModules['Clutter'] }).default)
+      .catch(() => undefined);
     return {
       St: stMod.default,
       Main: { layoutManager: mainMod.layoutManager },
+      ...(clutterMod ? { Clutter: clutterMod } : {}),
     };
   } catch {
     return null;
@@ -258,6 +277,7 @@ export function createGjsShellSurfaceAdapter(
       : (connectorResolverOrOptions ?? {});
   const translate = options.translate ?? ((msgid: string) => msgid);
   const canBuildRichTree = typeof modules.St.Label === 'function';
+  const verticalOrientation = modules.Clutter?.Orientation?.VERTICAL ?? 1;
 
   const barTrees = new Map<string, MountedBarTree>();
   let nookTree: MountedNookTree | null = null;
@@ -467,7 +487,7 @@ export function createGjsShellSurfaceAdapter(
 
     const root = new modules.St.BoxLayout({
       style_class: 'nasu-nook-panel',
-      vertical: true,
+      orientation: verticalOrientation,
       reactive: true,
       can_focus: false,
     });
@@ -477,7 +497,7 @@ export function createGjsShellSurfaceAdapter(
     });
     const gridBox = new modules.St.BoxLayout({
       style_class: 'nasu-nook-grid',
-      vertical: true,
+      orientation: verticalOrientation,
       can_focus: false,
     });
 
@@ -583,7 +603,7 @@ export function createGjsShellSurfaceAdapter(
       }
       const card = new modules.St.BoxLayout({
         style_class: cardClasses.join(' '),
-        vertical: true,
+        orientation: verticalOrientation,
         can_focus: false,
       });
       const titleLabel = new LabelCtor({
@@ -743,6 +763,25 @@ export function createGjsShellSurfaceAdapter(
           isPrimary: index === modules.Main.layoutManager.primaryIndex,
         };
       });
+    },
+
+    getTopPanelHeight(): number {
+      if (options.getTopPanelHeight) {
+        const measured = options.getTopPanelHeight();
+        return Number.isFinite(measured) && measured > 0 ? Math.round(measured) : 0;
+      }
+      const panelBox = modules.Main.layoutManager.panelBox;
+      if (!panelBox) {
+        return 0;
+      }
+      if (
+        typeof panelBox.height === 'number' &&
+        Number.isFinite(panelBox.height) &&
+        panelBox.height > 0
+      ) {
+        return Math.round(panelBox.height);
+      }
+      return SEAMLESS_TOP_BAR_HEIGHT_PX;
     },
 
     render(state: ShellRenderState): void {

@@ -24,6 +24,7 @@ import {
   createIntegratedNasuIslandApp,
   GSETTINGS_SCHEMA_KEYS,
   readSettingsSnapshot,
+  resolveGnomeMonitorConnector,
   type GnomeClutterEventLike,
   type GnomePanelLike,
   type GnomeRuntimeModules,
@@ -416,10 +417,12 @@ class FakeStActor extends FakeSignalEmitter implements GjsActorLike {
   public height = 0;
   public destroyed = false;
   public focusGrabCount = 0;
+  public readonly initParams: Record<string, unknown> | undefined;
   public readonly children: FakeStActor[] = [];
 
   public constructor(params?: Record<string, unknown>) {
     super();
+    this.initParams = params;
     this.style_class = typeof params?.['style_class'] === 'string' ? params['style_class'] : '';
     this.text =
       typeof params?.['text'] === 'string'
@@ -563,7 +566,8 @@ function createFakeGnomeRuntimeHarness() {
       },
     },
     Clutter: {
-      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 5 },
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 6 },
+      Orientation: { HORIZONTAL: 0, VERTICAL: 1 },
       KEY_Escape: 0xff1b,
       EVENT_STOP: true,
       EVENT_PROPAGATE: false,
@@ -625,7 +629,7 @@ function createFakeGnomeRuntimeHarness() {
     },
     emitStageClick(x: number, y: number): unknown[] {
       const event: GnomeClutterEventLike = {
-        type: () => 5,
+        type: () => 6,
         get_coords: () => [x, y] as const,
       };
       return stageSignals.emit('captured-event', event);
@@ -923,12 +927,18 @@ test('GNOME Shell 50 Runtime Bridge: 3x enable/disable cycles restore Main.osdWi
       assert.equal(actor.focusGrabCount, 0);
     }
 
-    // 2. Main.panel coordinated by top-bar-mode without destroying it.
+    // 2. Main.panel coordinated by top-bar-mode without destroying it, and slide-below offsets primary barY.
     assert.equal(harness.panel.visible, false);
     settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'slide-below');
     assert.equal(harness.panel.visible, true);
+    const slideLayouts = app.coordinator.getMonitorLayouts();
+    assert.equal(slideLayouts[0]?.barBounds.y, 32);
+    assert.equal(slideLayouts[1]?.barBounds.y, 0);
     settings.setRaw(GSETTINGS_SCHEMA_KEYS.topBarMode, 'seamless-full-width');
     assert.equal(harness.panel.visible, false);
+    const seamlessLayouts = app.coordinator.getMonitorLayouts();
+    assert.equal(seamlessLayouts[0]?.barBounds.y, 0);
+    assert.equal(seamlessLayouts[1]?.barBounds.y, 0);
 
     // 3. Hover side reveals bar without opening Nook; hover center ±130px + 120ms opens Nook Grid.
     harness.emitStageMotion(160, 10);
@@ -945,6 +955,13 @@ test('GNOME Shell 50 Runtime Bridge: 3x enable/disable cycles restore Main.osdWi
       a.style_class.includes('nasu-nook-panel'),
     );
     assert.ok(nookActor);
+    assert.equal(nookActor.initParams?.['orientation'], 1);
+    assert.equal(
+      harness.allCreatedActors.some((actor) =>
+        actor.initParams ? Object.prototype.hasOwnProperty.call(actor.initParams, 'vertical') : false,
+      ),
+      false,
+    );
     const nookClasses = collectStyleClasses(nookActor);
     assert.ok(nookClasses.some((cls) => cls.includes('nasu-nook-tab--active')));
     assert.ok(nookClasses.some((cls) => cls.includes('nasu-nook-widget-card')));
@@ -1102,4 +1119,124 @@ test('dev-install.sh: dry-run succeeds and staging install produces complete GNO
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }
   assert.equal(fs.existsSync(stagingDir), false);
+});
+
+test('GNOME Shell 50.1 Meta.MonitorManager & Clutter-18 fallback: resolves connectors via get_logical_monitors() and get_monitors() fallback, filters enabled-monitors, and honors DEFAULT_CLUTTER_BUTTON_PRESS = 6', () => {
+  const stageSignals = new FakeSignalEmitter();
+  const chromeActors = new Set<GjsActorLike>();
+
+  // 1. Primary path: global.backend.get_monitor_manager().get_logical_monitors() with DP-2 at index 0 and HDMI-1 at index 1.
+  // Real GNOME Shell 50.1 layoutManager monitors have no `.connector` and global.display has no `get_monitor_name`.
+  const logicalModules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: FakeStActor,
+      Label: FakeStActor,
+      Button: FakeStActor,
+    },
+    Main: {
+      layoutManager: {
+        primaryIndex: 0,
+        panelBox: { visible: true, opacity: 255, reactive: true, height: 32 },
+        monitors: [
+          { index: 0, x: 0, y: 0, width: 2560, height: 1440, geometry_scale: 1 },
+          { index: 1, x: 2560, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+        ],
+        addChrome(actor: GjsActorLike): void {
+          chromeActors.add(actor);
+        },
+        removeChrome(actor: GjsActorLike): void {
+          chromeActors.delete(actor);
+        },
+      },
+      panel: { visible: true, opacity: 255, reactive: true, height: 32 },
+    },
+    // Omit Clutter intentionally to verify DEFAULT_CLUTTER_BUTTON_PRESS === 6 fallback!
+    global: {
+      stage: stageSignals,
+      backend: {
+        get_monitor_manager: () => ({
+          get_logical_monitors: () => [
+            {
+              get_number: () => 0,
+              get_monitors: () => [{ get_connector: () => 'DP-2' }],
+            },
+            {
+              get_number: () => 1,
+              get_monitors: () => [{ get_connector: () => 'HDMI-1' }],
+            },
+          ],
+        }),
+      },
+    },
+  };
+
+  assert.equal(resolveGnomeMonitorConnector(logicalModules, 0), 'DP-2');
+  assert.equal(resolveGnomeMonitorConnector(logicalModules, 1), 'HDMI-1');
+
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.enabledMonitors, ['HDMI-1']);
+  const timerDriver = new ControlledTimerDriver();
+  const transport = new InMemoryDaemonTransport();
+  const ipc = createIpcClientHandle({ transport });
+  const bridge = createGnomeRuntimeBridge(logicalModules);
+
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    ipc,
+    runtimeBridge: bridge,
+    autoConnectIpc: false,
+  });
+  app.start();
+
+  // Only HDMI-1 is mounted because enabled-monitors matches the real Meta.MonitorManager connector.
+  assert.deepEqual(bridge.surfaceAdapter.getMountedConnectors(), ['HDMI-1']);
+
+  // Verify DEFAULT_CLUTTER_BUTTON_PRESS === 6 fallback when Clutter module is absent.
+  app.coordinator.setNookMode('nook');
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  // Event type 5 (old pre-Clutter-18 value) must NOT close Nook.
+  stageSignals.emit('captured-event', {
+    type: () => 5,
+    get_coords: () => [2600, 900] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  // Event type 6 (Clutter-18 BUTTON_PRESS) outside Nook & bar MUST close Nook.
+  stageSignals.emit('captured-event', {
+    type: () => 6,
+    get_coords: () => [2600, 900] as const,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  app.dispose();
+
+  // 2. Fallback path: get_logical_monitors() returns empty, falls back to get_monitors() + get_monitor_for_connector().
+  const fallbackModules: GnomeRuntimeModules = {
+    ...logicalModules,
+    global: {
+      stage: stageSignals,
+      backend: {
+        get_monitor_manager: () => ({
+          get_logical_monitors: () => [],
+          get_monitors: () => [
+            { get_connector: () => 'HDMI-1' },
+            { get_connector: () => 'DP-2' },
+          ],
+          get_monitor_for_connector: (connector: string) =>
+            connector === 'DP-2' ? 0 : connector === 'HDMI-1' ? 1 : -1,
+        }),
+      },
+    },
+  };
+
+  assert.equal(resolveGnomeMonitorConnector(fallbackModules, 0), 'DP-2');
+  assert.equal(resolveGnomeMonitorConnector(fallbackModules, 1), 'HDMI-1');
+
+  const fallbackBridge = createGnomeRuntimeBridge(fallbackModules);
+  const fallbackMonitors = fallbackBridge.surfaceAdapter.getMonitors();
+  assert.deepEqual(
+    fallbackMonitors.map((m) => m.connector),
+    ['DP-2', 'HDMI-1'],
+  );
+  fallbackBridge.dispose();
 });

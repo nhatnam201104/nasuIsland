@@ -8,6 +8,7 @@ import type {
 export const SEAMLESS_TOP_BAR_HEIGHT_PX = 32 as const;
 export const SEAMLESS_TOP_BAR_SIDE_MARGIN_PX = 6 as const;
 export const DEFAULT_ISLAND_CORE_WIDTH_PX = 180 as const;
+export const DEFAULT_SLIDE_BELOW_PANEL_HEIGHT_PX = SEAMLESS_TOP_BAR_HEIGHT_PX;
 
 export interface MonitorGeometry {
   readonly index: number;
@@ -111,16 +112,36 @@ export function findMonitorAtPoint(
   return null;
 }
 
+export function resolveMonitorTopBarOffsetY(
+  monitor: MonitorGeometry,
+  topBarMode: TopBarMode,
+  topPanelHeightPx?: number,
+): number {
+  if (topBarMode !== 'slide-below' || !monitor.isPrimary) {
+    return 0;
+  }
+  if (typeof topPanelHeightPx === 'number' && Number.isFinite(topPanelHeightPx)) {
+    return topPanelHeightPx > 0 ? Math.round(topPanelHeightPx) : 0;
+  }
+  return DEFAULT_SLIDE_BELOW_PANEL_HEIGHT_PX;
+}
+
 export function computeMonitorShellLayout(
   monitor: MonitorGeometry,
   settings: ExtensionSettingsSnapshot,
   mode: IslandMode,
   seamlessBarRevealed: boolean,
+  topPanelHeightPx?: number,
 ): MonitorShellLayout {
   const sideMargin = SEAMLESS_TOP_BAR_SIDE_MARGIN_PX;
   const barWidth = Math.max(320, monitor.width - sideMargin * 2);
   const barX = monitor.x + sideMargin;
-  const barY = monitor.y;
+  const topPanelOffsetY = resolveMonitorTopBarOffsetY(
+    monitor,
+    settings.topBarMode,
+    topPanelHeightPx,
+  );
+  const barY = monitor.y + topPanelOffsetY;
   const barHeight = SEAMLESS_TOP_BAR_HEIGHT_PX;
 
   const centerX = monitor.x + Math.round(monitor.width / 2);
