@@ -75,6 +75,16 @@
       <description>Layout mode used to display CPU, memory, GPU, network, and power metrics.</description>
     </key>
 
+    <key name="hud-style" type="s">
+      <choices>
+        <choice value="classic"/>
+        <choice value="inline"/>
+      </choices>
+      <default>'classic'</default>
+      <summary>System HUD presentation style</summary>
+      <description>Display volume and brightness HUD either as a floating classic pill below the top bar or inline inside the center Dynamic Island pill.</description>
+    </key>
+
     <key name="toggle-nook-shortcut" type="as">
       <default>['&lt;Super&gt;i']</default>
       <summary>Toggle Nook keyboard shortcut</summary>

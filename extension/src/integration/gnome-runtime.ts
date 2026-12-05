@@ -55,6 +55,8 @@ export interface GnomeClutterEventLike {
   type?(): number;
   get_coords?(): readonly [number, number];
   get_key_symbol?(): number;
+  get_scroll_direction?(): number;
+  get_scroll_delta?(): readonly [number, number];
 }
 
 export interface GnomeClutterLike {
@@ -62,6 +64,12 @@ export interface GnomeClutterLike {
     readonly MOTION?: number;
     readonly KEY_PRESS?: number;
     readonly BUTTON_PRESS?: number;
+    readonly SCROLL?: number;
+  };
+  readonly ScrollDirection?: {
+    readonly UP?: number;
+    readonly DOWN?: number;
+    readonly SMOOTH?: number;
   };
   readonly Orientation?: GjsClutterOrientationLike;
   readonly AnimationMode?: GjsClutterAnimationModeLike;
@@ -119,8 +127,18 @@ export interface GnomeGlobalLike {
   readonly workspace_manager?:
     | ({
         get_active_workspace_index?(): number;
+        get_n_workspaces?(): number;
       } & Partial<SignalTarget>)
     | null;
+}
+
+export interface GnomeInputSourceLike {
+  readonly id?: string;
+  readonly shortName?: string;
+}
+
+export interface GnomeInputSourceManagerLike {
+  readonly currentSource?: GnomeInputSourceLike | null;
 }
 
 export interface GnomeRuntimeModules extends GjsShellRuntimeModules {
@@ -138,6 +156,8 @@ export interface GnomeRuntimeModules extends GjsShellRuntimeModules {
   readonly Shell?: GnomeShellLike;
   readonly Graphene?: GjsGrapheneLike;
   readonly Pango?: GjsPangoLike;
+  readonly Gio?: unknown;
+  readonly inputSourceManager?: GnomeInputSourceManagerLike;
   readonly global?: GnomeGlobalLike;
 }
 
@@ -174,9 +194,33 @@ interface SavedPanelState {
 const DEFAULT_CLUTTER_MOTION = 3;
 const DEFAULT_CLUTTER_KEY_PRESS = 1;
 const DEFAULT_CLUTTER_BUTTON_PRESS = 6;
+const DEFAULT_CLUTTER_SCROLL = 8;
 const DEFAULT_KEY_ESCAPE = 0xff1b;
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
 const NOOK_BRIDGE_VERTICAL_PADDING_PX = 12;
+
+export function formatInputSourceShortCode(rawId: string | null | undefined, fallback: string): string {
+  if (!rawId || rawId.trim().length === 0) {
+    return fallback;
+  }
+  const normalized = rawId.trim().toLowerCase();
+  if (
+    normalized.includes('unikey') ||
+    normalized.includes('bamboo') ||
+    normalized.includes('telex') ||
+    normalized === 'vn' ||
+    normalized === 'vi' ||
+    normalized.startsWith('vi+') ||
+    normalized.startsWith('vn+')
+  ) {
+    return 'vi';
+  }
+  if (normalized === 'us' || normalized.startsWith('us+') || normalized.startsWith('en')) {
+    return 'en';
+  }
+  const base = normalized.split(/[+:/_-]/)[0] ?? normalized;
+  return base.slice(0, 3) || fallback;
+}
 
 function isSignalTarget(value: unknown): value is SignalTarget {
   return (
@@ -293,6 +337,11 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
   const shellSpecifier = ['gi:', '//Shell'].join('');
   const grapheneSpecifier = ['gi:', '//Graphene'].join('');
   const pangoSpecifier = ['gi:', '//Pango'].join('');
+  const gioSpecifier = ['gi:', '//Gio'].join('');
+  const inputSourceSpecifier = [
+    'resource:',
+    '///org/gnome/shell/ui/status/keyboard.js',
+  ].join('');
   const mainSpecifier = ['resource:', '///org/gnome/shell/ui/main.js'].join('');
 
   try {
@@ -302,23 +351,34 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
       return null;
     }
 
-    const [clutterMod, metaMod, shellMod, grapheneMod, pangoMod] = await Promise.all([
-      import(clutterSpecifier)
-        .then((mod) => (mod as { default?: GnomeClutterLike }).default)
-        .catch(() => undefined),
-      import(metaSpecifier)
-        .then((mod) => (mod as { default?: GnomeMetaLike }).default)
-        .catch(() => undefined),
-      import(shellSpecifier)
-        .then((mod) => (mod as { default?: GnomeShellLike }).default)
-        .catch(() => undefined),
-      import(grapheneSpecifier)
-        .then((mod) => (mod as { default?: GjsGrapheneLike }).default)
-        .catch(() => undefined),
-      import(pangoSpecifier)
-        .then((mod) => (mod as { default?: GjsPangoLike }).default)
-        .catch(() => undefined),
-    ]);
+    const [clutterMod, metaMod, shellMod, grapheneMod, pangoMod, gioMod, keyboardMod] =
+      await Promise.all([
+        import(clutterSpecifier)
+          .then((mod) => (mod as { default?: GnomeClutterLike }).default)
+          .catch(() => undefined),
+        import(metaSpecifier)
+          .then((mod) => (mod as { default?: GnomeMetaLike }).default)
+          .catch(() => undefined),
+        import(shellSpecifier)
+          .then((mod) => (mod as { default?: GnomeShellLike }).default)
+          .catch(() => undefined),
+        import(grapheneSpecifier)
+          .then((mod) => (mod as { default?: GjsGrapheneLike }).default)
+          .catch(() => undefined),
+        import(pangoSpecifier)
+          .then((mod) => (mod as { default?: GjsPangoLike }).default)
+          .catch(() => undefined),
+        import(gioSpecifier)
+          .then((mod) => (mod as { default?: unknown }).default)
+          .catch(() => undefined),
+        import(inputSourceSpecifier)
+          .then(
+            (mod) =>
+              (mod as { getInputSourceManager?: () => GnomeInputSourceManagerLike })
+                .getInputSourceManager?.(),
+          )
+          .catch(() => undefined),
+      ]);
 
     const shellGlobal = (globalThis as { global?: GnomeGlobalLike }).global;
 
@@ -338,6 +398,8 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
       ...(shellMod ? { Shell: shellMod } : {}),
       ...(grapheneMod ? { Graphene: grapheneMod } : {}),
       ...(pangoMod ? { Pango: pangoMod } : {}),
+      ...(gioMod ? { Gio: gioMod } : {}),
+      ...(keyboardMod ? { inputSourceManager: keyboardMod } : {}),
       ...(shellGlobal ? { global: shellGlobal } : {}),
       hasShellGlobal: Boolean(shellGlobal?.stage),
     };
@@ -417,21 +479,79 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
 
   const translate = (msgid: string): string => attachContext?.translate?.(msgid) ?? msgid;
 
+  const readInputSourceLabel = (fallbackLanguage: string): string => {
+    try {
+      const current = modules.inputSourceManager?.currentSource;
+      if (current) {
+        return formatInputSourceShortCode(current.shortName ?? current.id, fallbackLanguage);
+      }
+    } catch {
+      // Fall through to GSettings lookup.
+    }
+    try {
+      const gio = modules.Gio as
+        | {
+            SettingsSchemaSource?: {
+              get_default?(): { lookup?(id: string, recursive: boolean): unknown };
+            };
+            Settings?: new (params: { schema_id: string }) => {
+              get_value?(key: string): { deepUnpack?(): unknown };
+              get_uint?(key: string): number;
+            };
+          }
+        | undefined;
+      const schemaExists =
+        gio?.SettingsSchemaSource?.get_default?.()?.lookup?.(
+          'org.gnome.desktop.input-sources',
+          true,
+        ) != null;
+      if (schemaExists && gio?.Settings) {
+        const inputSettings = new gio.Settings({
+          schema_id: 'org.gnome.desktop.input-sources',
+        });
+        const mru = inputSettings.get_value?.('mru-sources')?.deepUnpack?.();
+        if (Array.isArray(mru) && mru.length > 0 && Array.isArray(mru[0])) {
+          const id = String(mru[0][1] ?? '');
+          if (id.length > 0) {
+            return formatInputSourceShortCode(id, fallbackLanguage);
+          }
+        }
+        const sources = inputSettings.get_value?.('sources')?.deepUnpack?.();
+        const currentIdx = inputSettings.get_uint?.('current') ?? 0;
+        if (Array.isArray(sources) && Array.isArray(sources[currentIdx])) {
+          const id = String(sources[currentIdx][1] ?? '');
+          if (id.length > 0) {
+            return formatInputSourceShortCode(id, fallbackLanguage);
+          }
+        }
+      }
+    } catch {
+      // Ignore if input-sources schema is unavailable.
+    }
+    return fallbackLanguage;
+  };
+
   const readStatusBarInfo = (): StatusBarRuntimeInfo => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     const wsIndex = modules.global?.workspace_manager?.get_active_workspace_index?.() ?? 0;
+    const wsCountRaw = modules.global?.workspace_manager?.get_n_workspaces?.() ?? 4;
+    const wsCount = Math.max(3, Math.min(6, Math.round(wsCountRaw)));
     const focusAppName =
       modules.Shell?.WindowTracker?.get_default?.()?.focus_app?.get_name?.() ?? null;
     const languageLabel = attachContext?.bus.getSnapshot().settings.language ?? 'vi';
+    const inputSourceLabel = readInputSourceLabel(languageLabel);
     const extras = attachContext?.getStatusBarExtras?.() ?? {};
     return {
       workspaceLabel: `WS ${Math.max(1, wsIndex + 1)}`,
+      workspaceIndex: Math.max(0, wsIndex),
+      workspaceCount: wsCount,
       activeAppLabel:
         focusAppName && focusAppName.trim().length > 0 ? focusAppName.trim() : translate('Desktop'),
       clockLabel: `${hh}:${mm}`,
       languageLabel,
+      inputSourceLabel,
       statusSummary: 'Wi-Fi · BT · Vol · Bat',
       ...extras,
     };
@@ -474,6 +594,29 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     onToggleNookFromPill: () => {
       if (!disposed) {
         attachContext?.coordinator.toggleNookFromPill();
+      }
+    },
+    onScrollCenterPill: (direction) => {
+      if (!disposed) {
+        attachContext?.coordinator.handleCenterScroll(direction);
+      }
+    },
+    onToggleEditMode: () => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.toggleEditMode();
+        attachContext?.coordinator.requestRender();
+      }
+    },
+    onToggleWidgetVisible: (widgetId) => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.toggleWidgetVisible(widgetId);
+        attachContext?.coordinator.requestRender();
+      }
+    },
+    onReorderWidget: (widgetId, toIndex) => {
+      if (!disposed) {
+        attachContext?.coordinator.nook.reorderWidget(widgetId, toIndex);
+        attachContext?.coordinator.requestRender();
       }
     },
     onCloseNook: () => {
@@ -551,6 +694,7 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     const keyPressType = modules.Clutter?.EventType?.KEY_PRESS ?? DEFAULT_CLUTTER_KEY_PRESS;
     const buttonPressType =
       modules.Clutter?.EventType?.BUTTON_PRESS ?? DEFAULT_CLUTTER_BUTTON_PRESS;
+    const scrollType = modules.Clutter?.EventType?.SCROLL ?? DEFAULT_CLUTTER_SCROLL;
     const keyEscape = modules.Clutter?.KEY_Escape ?? DEFAULT_KEY_ESCAPE;
 
     const { coordinator } = attachContext;
@@ -621,6 +765,45 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
         .some((layout) => pointInBounds(clickX, clickY, layout.barBounds));
       if (!insideNook && !insideAnyBar) {
         coordinator.handleOutsideClick();
+      }
+      return propagate;
+    }
+
+    if (eventType === scrollType) {
+      const coords = event.get_coords?.();
+      if (!coords) {
+        return propagate;
+      }
+      const [scrollX, scrollY] = coords;
+      const inCenterBar = coordinator
+        .getMonitorLayouts()
+        .some((layout) => pointInBounds(scrollX, scrollY, layout.centerSlot.bounds));
+      if (!inCenterBar) {
+        return propagate;
+      }
+      const dir = event.get_scroll_direction?.();
+      const up = modules.Clutter?.ScrollDirection?.UP ?? 0;
+      const down = modules.Clutter?.ScrollDirection?.DOWN ?? 1;
+      const smooth = modules.Clutter?.ScrollDirection?.SMOOTH ?? 4;
+      if (dir === down) {
+        coordinator.handleCenterScroll('open');
+        return stop;
+      }
+      if (dir === up) {
+        coordinator.handleCenterScroll('close');
+        return stop;
+      }
+      if (dir === smooth) {
+        const delta = event.get_scroll_delta?.();
+        const dy = delta?.[1] ?? 0;
+        if (dy > 0.15) {
+          coordinator.handleCenterScroll('open');
+          return stop;
+        }
+        if (dy < -0.15) {
+          coordinator.handleCenterScroll('close');
+          return stop;
+        }
       }
       return propagate;
     }

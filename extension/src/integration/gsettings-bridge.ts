@@ -1,6 +1,7 @@
 import {
   DEFAULT_SETTINGS_SNAPSHOT,
   type ExtensionSettingsSnapshot,
+  type HudStyle,
   type IslandStateBus,
   type PulseViewMode,
   type SurfaceMaterial,
@@ -21,6 +22,7 @@ export const GSETTINGS_SCHEMA_KEYS = {
   nookWidgets: 'nook-widgets',
   liveActivitiesEnabled: 'live-activities-enabled',
   pulseViewMode: 'pulse-view-mode',
+  hudStyle: 'hud-style',
   toggleNookShortcut: 'toggle-nook-shortcut',
 } as const;
 
@@ -37,6 +39,7 @@ export const ALL_GSETTINGS_SCHEMA_KEYS: readonly GSettingsSchemaKey[] = [
   GSETTINGS_SCHEMA_KEYS.nookWidgets,
   GSETTINGS_SCHEMA_KEYS.liveActivitiesEnabled,
   GSETTINGS_SCHEMA_KEYS.pulseViewMode,
+  GSETTINGS_SCHEMA_KEYS.hudStyle,
   GSETTINGS_SCHEMA_KEYS.toggleNookShortcut,
 ] as const;
 
@@ -78,6 +81,10 @@ function isUiLanguage(value: string): value is UiLanguage {
 
 function isPulseViewMode(value: string): value is PulseViewMode {
   return value === 'cards' || value === 'rings' || value === 'list';
+}
+
+function isHudStyle(value: string): value is HudStyle {
+  return value === 'classic' || value === 'inline';
 }
 
 function clampInteger(value: number, min: number, max: number, fallback: number): number {
@@ -171,6 +178,7 @@ export function areSettingsSnapshotsEqual(
     a.hoverDelayMs === b.hoverDelayMs &&
     a.liveActivitiesEnabled === b.liveActivitiesEnabled &&
     a.pulseViewMode === b.pulseViewMode &&
+    a.hudStyle === b.hudStyle &&
     sameStringList(a.enabledMonitors, b.enabledMonitors) &&
     sameStringList(a.nookWidgets, b.nookWidgets) &&
     sameStringList(a.toggleNookShortcut, b.toggleNookShortcut)
@@ -197,6 +205,11 @@ export function readSettingsSnapshot(settings: GSettingsLike): ExtensionSettings
     settings,
     GSETTINGS_SCHEMA_KEYS.pulseViewMode,
     DEFAULT_SETTINGS_SNAPSHOT.pulseViewMode,
+  );
+  const rawHudStyle = safeReadString(
+    settings,
+    GSETTINGS_SCHEMA_KEYS.hudStyle,
+    DEFAULT_SETTINGS_SNAPSHOT.hudStyle,
   );
 
   const hoverCenterHalfWidthPx = clampInteger(
@@ -254,6 +267,7 @@ export function readSettingsSnapshot(settings: GSettingsLike): ExtensionSettings
     pulseViewMode: isPulseViewMode(rawPulseViewMode)
       ? rawPulseViewMode
       : DEFAULT_SETTINGS_SNAPSHOT.pulseViewMode,
+    hudStyle: isHudStyle(rawHudStyle) ? rawHudStyle : DEFAULT_SETTINGS_SNAPSHOT.hudStyle,
     toggleNookShortcut,
   };
 }

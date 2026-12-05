@@ -5,7 +5,7 @@
   margin: 0;
   padding: 0 12px;
   border-radius: 12px;
-  background-color: rgba(14, 16, 22, 0.72);
+  background-color: rgba(14, 16, 22, 0.74);
   border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   color: rgba(244, 246, 250, 0.94);
@@ -37,12 +37,12 @@
 }
 
 .nasu-top-bar--liquid-glass {
-  background-color: rgba(14, 16, 22, 0.72);
+  background-color: rgba(14, 16, 22, 0.74);
   border-color: rgba(255, 255, 255, 0.12);
 }
 
 .nasu-top-bar--classic {
-  background-color: rgba(12, 14, 18, 0.94);
+  background-color: rgba(12, 14, 18, 0.95);
   border-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -53,13 +53,11 @@
 }
 
 .nasu-workspace-pill {
-  background-color: rgba(255, 255, 255, 0.09);
+  background-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
-  padding: 2px 9px;
+  padding: 4px 10px;
   color: rgba(244, 246, 250, 0.94);
-  font-size: 12px;
-  font-weight: 600;
 }
 
 .nasu-workspace-pill:hover {
@@ -67,24 +65,43 @@
   border-color: rgba(255, 255, 255, 0.24);
 }
 
+.nasu-workspace-inner,
+.nasu-workspace-dots {
+  spacing: 5px;
+}
+
+.nasu-ws-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: rgba(244, 246, 250, 0.34);
+}
+
+.nasu-ws-dot--active {
+  width: 18px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: #f4f4f5;
+}
+
 .nasu-workspace-pill-label {
   color: rgba(244, 246, 250, 0.94);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
 }
 
 .nasu-app-label {
-  color: rgba(244, 246, 250, 0.86);
+  color: rgba(244, 246, 250, 0.88);
   font-size: 12px;
   font-weight: 600;
   padding: 0 4px;
 }
 
 .nasu-island-core {
-  background-color: rgba(10, 12, 16, 0.88);
+  background-color: rgba(10, 12, 16, 0.90);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 999px;
-  padding: 2px 14px;
+  padding: 2px 13px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.34);
   color: rgba(248, 250, 252, 0.96);
 }
@@ -95,13 +112,19 @@
 }
 
 .nasu-island-core--open {
-  background-color: rgba(30, 34, 44, 0.96);
+  background-color: rgba(26, 30, 38, 0.96);
   border-color: rgba(255, 255, 255, 0.30);
 }
 
 .nasu-island-core--activity {
-  padding: 2px 16px;
+  padding: 2px 14px;
   border-color: rgba(255, 255, 255, 0.22);
+}
+
+.nasu-island-core--inline-hud {
+  padding: 2px 14px;
+  background-color: rgba(12, 14, 20, 0.96);
+  border-color: rgba(255, 255, 255, 0.26);
 }
 
 .nasu-island-core-inner {
@@ -118,17 +141,57 @@
   font-weight: 600;
 }
 
+.nasu-pill-mini-art {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background-color: rgba(34, 37, 44, 0.95);
+}
+
+.nasu-pill-mini-art--vinyl {
+  border-radius: 999px;
+  border: 2px solid rgba(228, 228, 231, 0.55);
+  background-color: rgba(24, 24, 27, 0.98);
+}
+
+.nasu-pill-eq {
+  spacing: 2px;
+  padding: 0 2px;
+}
+
+.nasu-pill-eq-bar {
+  width: 2px;
+  border-radius: 1px;
+  background-color: #e4e4e7;
+}
+
+.nasu-pill-ring {
+  width: 16px;
+  height: 16px;
+}
+
+.nasu-pill-ring--warning {
+  border: 2px solid #f59e0b;
+  border-radius: 999px;
+}
+
 .nasu-activity-wing {
   spacing: 6px;
   color: rgba(244, 246, 250, 0.92);
   font-size: 12px;
+  font-weight: 500;
+}
+
+.nasu-activity-wing--muted {
+  color: rgba(244, 246, 250, 0.62);
 }
 
 .nasu-activity-card--expanded {
   background-color: rgba(14, 16, 22, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 16px;
-  padding: 4px 14px;
+  padding: 3px 14px;
 }
 
 .nasu-activity-pill--compact {
@@ -137,11 +200,21 @@
 }
 
 .nasu-activity--warning {
-  color: rgba(235, 110, 96, 0.96);
+  color: #f59e0b;
 }
 
 .nasu-status-cluster {
   spacing: 6px;
+}
+
+.nasu-input-source-pill {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: rgba(244, 246, 250, 0.90);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .nasu-qs-button {
@@ -190,12 +263,14 @@
 }
 
 .nasu-daemon-dot {
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   margin: 0 2px;
 }
 
 .nasu-daemon-dot--online {
-  background-color: #34d399;
+  background-color: #4ade80;
 }
 
 .nasu-daemon-dot--offline {
@@ -215,86 +290,82 @@
   border-color: rgba(255, 255, 255, 0.26);
 }
 
-/* Nook Liquid Glass v3 Drawer */
+/* Nook Liquid Glass v3 Island Tray */
 .nasu-nook-panel {
   background-color: rgba(16, 18, 24, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 20px;
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
-  padding: 14px;
-  spacing: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top-width: 0;
+  border-radius: 0 0 22px 22px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+  padding: 0 14px 12px 14px;
+  spacing: 10px;
   color: rgba(244, 246, 250, 0.94);
 }
 
+.nasu-nook-panel--compact {
+  padding: 0 14px 11px 14px;
+  spacing: 8px;
+}
+
 .nasu-nook-panel--liquid-glass {
-  background-color: rgba(16, 18, 24, 0.84);
-  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(16, 18, 24, 0.82);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .nasu-nook-panel--classic {
   background-color: rgba(14, 15, 19, 0.96);
-  border-color: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.nasu-nook-top-rim {
+  height: 1px;
+  background-color: rgba(255, 255, 255, 0.34);
+  margin: 0 18px 2px 18px;
 }
 
 .nasu-nook-header {
   spacing: 8px;
+  padding-top: 4px;
 }
 
 .nasu-nook-tabs {
-  spacing: 6px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 999px;
+  padding: 2px;
+  spacing: 2px;
 }
 
 .nasu-nook-tab {
-  background-color: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 10px;
-  padding: 5px 11px;
-  color: rgba(244, 246, 250, 0.74);
-  font-size: 12px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: rgba(244, 246, 250, 0.72);
+  font-size: 11px;
   font-weight: 600;
 }
 
 .nasu-nook-tab:hover {
-  background-color: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.20);
+  background-color: rgba(255, 255, 255, 0.10);
   color: rgba(248, 250, 252, 0.96);
 }
 
 .nasu-nook-tab--active {
-  background-color: rgba(255, 255, 255, 0.18);
+  background-color: rgba(255, 255, 255, 0.20);
   border-color: rgba(255, 255, 255, 0.28);
-  color: rgba(255, 255, 255, 0.98);
+  color: #ffffff;
 }
 
 .nasu-nook-header-actions {
   spacing: 6px;
 }
 
-.nasu-daemon-pill {
-  border-radius: 999px;
-  padding: 3px 9px;
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-}
-
-.nasu-daemon-pill--online {
-  background-color: rgba(52, 211, 153, 0.14);
-  border-color: rgba(52, 211, 153, 0.34);
-  color: #a7f3d0;
-}
-
-.nasu-daemon-pill--offline {
-  background-color: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.34);
-  color: #fde68a;
-}
-
 .nasu-nook-action-btn {
   background-color: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 10px;
-  padding: 5px 7px;
+  border-radius: 999px;
+  padding: 4px 7px;
   color: rgba(244, 246, 250, 0.88);
 }
 
@@ -304,9 +375,15 @@
   color: rgba(255, 255, 255, 0.98);
 }
 
+.nasu-nook-edit-btn--active {
+  background-color: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.50);
+  color: #fde68a;
+}
+
 .nasu-nook-close-btn:hover {
-  background-color: rgba(235, 110, 96, 0.26);
-  border-color: rgba(235, 110, 96, 0.45);
+  background-color: rgba(220, 38, 38, 0.28);
+  border-color: rgba(220, 38, 38, 0.55);
 }
 
 .nasu-action-icon {
@@ -318,35 +395,99 @@
 }
 
 .nasu-nook-grid {
-  spacing: 10px;
+  spacing: 8px;
 }
 
 .nasu-nook-grid-row {
-  spacing: 10px;
+  spacing: 8px;
+}
+
+.nasu-nook-compact-row {
+  spacing: 7px;
+  padding-top: 2px;
+}
+
+.nasu-nook-vdivider {
+  width: 1px;
+  background-color: rgba(255, 255, 255, 0.12);
+  margin: 6px 0;
 }
 
 .nasu-nook-grid--edit {
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border: 1px dashed rgba(255, 255, 255, 0.24);
   border-radius: 14px;
   padding: 8px;
+  spacing: 8px;
+}
+
+.nasu-nook-edit-card {
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 8px 10px;
+  spacing: 6px;
+}
+
+.nasu-edit-card-top,
+.nasu-edit-card-controls,
+.nasu-edit-add-row {
+  spacing: 6px;
+}
+
+.nasu-edit-remove-btn {
+  background-color: #dc2626;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nasu-edit-remove-btn:hover {
+  background-color: #ef4444;
+}
+
+.nasu-edit-add-slot {
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+  padding: 6px 10px;
+  color: rgba(244, 246, 250, 0.80);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.nasu-edit-add-slot:hover {
+  background-color: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.44);
+  color: #ffffff;
 }
 
 .nasu-nook-widget-card {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 14px;
+  padding: 10px;
+  spacing: 6px;
+}
+
+.nasu-nook-widget-card--compact {
+  background-color: transparent;
+  border: 0;
+  border-radius: 10px;
+  padding: 4px 6px;
+  spacing: 5px;
+}
+
+.nasu-nook-widget-card--expanded {
   padding: 12px;
   spacing: 8px;
 }
 
-.nasu-nook-widget-card--expanded {
-  padding: 14px;
-  spacing: 10px;
-}
-
 .nasu-nook-widget-card--dragging {
   background-color: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.30);
+  border-color: rgba(255, 255, 255, 0.32);
 }
 
 .nasu-nook-widget-card--hidden {
@@ -354,7 +495,7 @@
 }
 
 .nasu-card-header {
-  spacing: 7px;
+  spacing: 6px;
 }
 
 .nasu-card-icon {
@@ -363,7 +504,7 @@
 
 .nasu-nook-widget-title {
   color: rgba(255, 255, 255, 0.94);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -371,37 +512,252 @@
   background-color: rgba(255, 255, 255, 0.10);
   border-radius: 999px;
   padding: 1px 7px;
-  color: rgba(244, 246, 250, 0.82);
-  font-size: 11px;
+  color: rgba(244, 246, 250, 0.84);
+  font-size: 10px;
   font-weight: 600;
 }
 
 .nasu-nook-widget-summary {
   color: rgba(255, 255, 255, 0.62);
-  font-size: 12px;
+  font-size: 11px;
+}
+
+/* WP-2: Media Player, Album Art, Scrubber, FFT, Lyrics */
+.nasu-media-lyrics-split {
+  spacing: 10px;
+}
+
+.nasu-media-main-col {
+  spacing: 6px;
+}
+
+.nasu-media-top-row {
+  spacing: 9px;
+}
+
+.nasu-media-meta-col {
+  spacing: 2px;
+}
+
+.nasu-media-cover {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background-color: rgba(28, 30, 36, 0.92);
+}
+
+.nasu-media-cover--image {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.nasu-media-cover--vinyl {
+  background-color: rgba(22, 24, 28, 0.96);
 }
 
 .nasu-media-title {
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 13px;
-  font-weight: 600;
+  color: rgba(255, 255, 255, 0.96);
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .nasu-media-artist {
   color: rgba(255, 255, 255, 0.64);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .nasu-media-controls {
-  spacing: 8px;
+  spacing: 6px;
   padding-top: 2px;
 }
 
+.nasu-media-scrubber {
+  padding: 3px 0;
+}
+
+.nasu-media-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-media-scrubber:hover .nasu-media-progress-track {
+  height: 8px;
+}
+
+.nasu-media-progress-fill {
+  height: 4px;
+  border-radius: 999px;
+  background-color: #f4f4f5;
+}
+
+.nasu-media-scrubber:hover .nasu-media-progress-fill {
+  height: 8px;
+}
+
+.nasu-lyrics-toggle-btn {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 3px 8px;
+  color: rgba(244, 246, 250, 0.86);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nasu-lyrics-toggle-btn:hover {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-lyrics-toggle-btn--active {
+  background-color: rgba(244, 244, 245, 0.92);
+  border-color: #ffffff;
+  color: #111216;
+}
+
+.nasu-lyrics-pane {
+  spacing: 6px;
+  padding: 6px 8px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+
+.nasu-lyrics-prev {
+  color: rgba(244, 244, 245, 0.48);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.nasu-lyrics-active {
+  color: rgba(255, 255, 255, 1.0);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.nasu-lyrics-next {
+  color: rgba(244, 244, 245, 0.36);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.nasu-lyrics-empty {
+  color: rgba(244, 244, 245, 0.50);
+  font-size: 11px;
+}
+
+.nasu-fft-row {
+  spacing: 3px;
+  padding: 2px 0;
+}
+
+.nasu-fft-bar {
+  width: 3px;
+  border-radius: 2px;
+  background-color: #e4e4e7;
+}
+
+/* WP-3: System Pulse Cairo (cards / rings / list) */
+.nasu-pulse-sparkline {
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+.nasu-pulse-rings-row {
+  spacing: 8px;
+  padding: 4px 0;
+}
+
+.nasu-pulse-ring-item {
+  spacing: 3px;
+}
+
+.nasu-pulse-ring-canvas {
+  background-color: transparent;
+}
+
+.nasu-pulse-ring-value {
+  color: rgba(248, 250, 252, 0.94);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nasu-pulse-list {
+  spacing: 4px;
+}
+
+.nasu-pulse-list-row {
+  spacing: 6px;
+}
+
+/* WP-6: Volume Mixer 0-200% Smooth Slider */
+.nasu-mixer-stream {
+  spacing: 4px;
+}
+
+.nasu-mixer-controls {
+  spacing: 6px;
+}
+
+.nasu-mixer-slider {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+}
+
+.nasu-mixer-slider--boost {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.nasu-item-value--boost {
+  color: #f59e0b;
+}
+
+/* WP-7: File Tray DropArea & TimerRuler */
+.nasu-tray-dropzone {
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+  padding: 8px 10px;
+  spacing: 6px;
+}
+
+.nasu-tray-dropzone--active {
+  background-color: rgba(244, 244, 245, 0.12);
+  border-color: #f4f4f5;
+}
+
+.nasu-dropzone-icon {
+  color: rgba(244, 246, 250, 0.80);
+}
+
+.nasu-dropzone-label {
+  color: rgba(244, 246, 250, 0.72);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.nasu-timer-ruler {
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+}
+
+.nasu-timer-readout {
+  color: rgba(255, 255, 255, 0.96);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.nasu-timer-readout--large {
+  font-size: 28px;
+}
+
+/* Shared Interactive Controls */
 .nasu-icon-pill-btn {
   background-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 4px 9px;
   color: rgba(248, 250, 252, 0.94);
 }
 
@@ -411,71 +767,41 @@
 }
 
 .nasu-icon-pill-btn--primary {
-  background-color: rgba(255, 255, 255, 0.18);
-  border-color: rgba(255, 255, 255, 0.28);
+  background-color: rgba(255, 255, 255, 0.20);
+  border-color: rgba(255, 255, 255, 0.30);
 }
 
 .nasu-icon-pill-btn--primary:hover {
-  background-color: rgba(255, 255, 255, 0.28);
-}
-
-.nasu-lyrics-active {
-  color: rgba(255, 255, 255, 0.95);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.nasu-lyrics-next {
-  color: rgba(255, 255, 255, 0.56);
-  font-size: 12px;
-}
-
-.nasu-meter-track {
-  border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.14);
-}
-
-.nasu-meter-fill {
-  border-radius: 999px;
-  background-color: rgba(248, 250, 252, 0.92);
-}
-
-.nasu-meter-fill--warning {
-  background-color: rgba(235, 110, 96, 0.95);
+  background-color: rgba(255, 255, 255, 0.30);
 }
 
 .nasu-item-row,
 .nasu-meta-row,
 .nasu-device-row,
-.nasu-mixer-controls,
 .nasu-pill-group {
   spacing: 6px;
 }
 
-.nasu-mixer-stream {
-  spacing: 4px;
-}
-
 .nasu-item-title {
   color: rgba(248, 250, 252, 0.90);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
 }
 
 .nasu-item-value {
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 12px;
+  color: rgba(255, 255, 255, 0.80);
+  font-size: 11px;
   font-weight: 600;
 }
 
 .nasu-item-value--warning {
-  color: rgba(235, 110, 96, 0.96);
+  color: #f59e0b;
 }
 
 .nasu-meta-caption,
 .nasu-section-caption {
-  color: rgba(255, 255, 255, 0.58);
-  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 10px;
   font-weight: 500;
 }
 
@@ -483,9 +809,9 @@
   background-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 8px;
-  padding: 3px 7px;
+  padding: 2px 7px;
   color: rgba(248, 250, 252, 0.92);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -502,8 +828,8 @@
 .nasu-chip-btn {
   background-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 9px;
-  padding: 4px 10px;
+  border-radius: 999px;
+  padding: 3px 9px;
   color: rgba(244, 246, 250, 0.88);
   font-size: 11px;
   font-weight: 600;
@@ -526,7 +852,7 @@
   background-color: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 9px;
-  padding: 5px 9px;
+  padding: 4px 9px;
   color: rgba(244, 246, 250, 0.84);
   font-size: 11px;
   font-weight: 500;
@@ -553,7 +879,7 @@
 }
 
 .nasu-row-icon--active {
-  color: rgba(255, 255, 255, 0.98);
+  color: #4ade80;
 }
 
 .nasu-btn-label {
@@ -562,78 +888,81 @@
   font-weight: 600;
 }
 
-.nasu-timer-readout {
-  color: rgba(255, 255, 255, 0.96);
-  font-size: 22px;
-  font-weight: 700;
-}
-
-.nasu-timer-readout--large {
-  font-size: 32px;
-}
-
-.nasu-fft-row {
-  spacing: 4px;
-  padding: 4px 0;
-}
-
-.nasu-fft-bar {
-  width: 4px;
-  border-radius: 2px;
-  background-color: rgba(244, 246, 250, 0.88);
-}
-
-.nasu-media-progress-track {
-  height: 4px;
-  border-radius: 2px;
-  background-color: rgba(255, 255, 255, 0.18);
-}
-
-.nasu-media-progress-fill {
-  height: 4px;
-  border-radius: 2px;
-  background-color: rgba(244, 246, 250, 0.92);
-}
-
-/* System HUD Pill */
+/* WP-5: System HUD Pill (Staircase Volume + Brightness Comet + Inline) */
 .nasu-hud-pill {
   background-color: rgba(14, 16, 22, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 14px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44);
   padding: 6px 14px;
   spacing: 10px;
+}
+
+.nasu-hud-pill--liquid-glass {
+  background-color: rgba(16, 18, 24, 0.84);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.nasu-hud-pill--classic {
+  background-color: rgba(12, 14, 18, 0.96);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.nasu-hud-icon {
+  color: #f4f4f5;
+}
+
+.nasu-hud-icon--boost {
+  color: #f59e0b;
 }
 
 .nasu-hud-volume-pills {
   spacing: 3px;
 }
 
+.nasu-hud-volume-pills--inline {
+  spacing: 2px;
+}
+
 .nasu-hud-volume-segment {
-  width: 6px;
-  height: 12px;
-  border-radius: 3px;
+  border-radius: 999px;
   background-color: rgba(255, 255, 255, 0.18);
 }
 
 .nasu-hud-volume-segment--active {
-  background-color: rgba(244, 246, 250, 0.94);
+  background-color: #f4f4f5;
 }
 
-.nasu-hud-volume-segment--overflow {
-  background-color: rgba(226, 98, 84, 0.94);
+.nasu-hud-volume-segment--boost {
+  background-color: #f59e0b;
 }
 
 .nasu-hud-brightness-track {
   height: 6px;
-  border-radius: 3px;
-  background-color: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.16);
 }
 
 .nasu-hud-brightness-fill {
   height: 6px;
-  border-radius: 3px;
-  background-color: rgba(244, 246, 250, 0.94);
+  border-radius: 999px 0 0 999px;
+  background-color: rgba(244, 244, 245, 0.72);
+}
+
+.nasu-hud-brightness-head {
+  height: 6px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+}
+
+.nasu-hud-fine-badge {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: #f4f4f5;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .nasu-hud-label {
@@ -645,11 +974,11 @@
 .nasu-hud-value {
   color: rgba(248, 250, 252, 0.96);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.nasu-hud-value--warning {
-  color: rgba(235, 110, 96, 0.96);
+.nasu-hud-value--boost {
+  color: #f59e0b;
 }
 
 .nasu-nook-backdrop {

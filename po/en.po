@@ -359,3 +359,39 @@ msgstr "files"
 
 msgid "min"
 msgstr "min"
+
+msgid "HUD style"
+msgstr "HUD style"
+
+msgid "Classic (Floating)"
+msgstr "Classic (Floating)"
+
+msgid "Inline (Top Bar)"
+msgstr "Inline (Top Bar)"
+
+msgid "Edit layout"
+msgstr "Edit layout"
+
+msgid "Done editing"
+msgstr "Done editing"
+
+msgid "+ Add"
+msgstr "+ Add"
+
+msgid "Move left"
+msgstr "Move left"
+
+msgid "Move right"
+msgstr "Move right"
+
+msgid "Visual Preview"
+msgstr "Visual Preview"
+
+msgid "Click a card to switch surface material immediately"
+msgstr "Click a card to switch surface material immediately"
+
+msgid "Restore all 11 nasuIsland settings to their default values"
+msgstr "Restore all 11 nasuIsland settings to their default values"
+
+msgid "Mixer"
+msgstr "Mixer"

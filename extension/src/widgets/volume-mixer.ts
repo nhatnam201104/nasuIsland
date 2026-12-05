@@ -21,6 +21,7 @@ import {
 export const VOLUME_MIXER_WIDGET_ID = 'volume-mixer' as const;
 export const STANDARD_VOLUME_LEVEL = 1.0 as const;
 export const STANDARD_VOLUME_PERCENT = 100 as const;
+export const VOLUME_UNITY_SNAP_THRESHOLD_PERCENT = 3 as const;
 
 export interface VolumeMixerState {
   readonly streams: readonly AudioStream[];
@@ -96,6 +97,20 @@ export function percentToVolume(percent: number): number {
     return STANDARD_VOLUME_LEVEL;
   }
   return clampAudioVolume(percent / 100);
+}
+
+export function snapMixerVolumePercent(
+  rawPercent: number,
+  snapThresholdPercent: number = VOLUME_UNITY_SNAP_THRESHOLD_PERCENT,
+): number {
+  if (!Number.isFinite(rawPercent)) {
+    return STANDARD_VOLUME_PERCENT;
+  }
+  const clamped = Math.max(0, Math.min(200, Math.round(rawPercent)));
+  if (Math.abs(clamped - STANDARD_VOLUME_PERCENT) <= Math.max(0, snapThresholdPercent)) {
+    return STANDARD_VOLUME_PERCENT;
+  }
+  return clamped;
 }
 
 function normalizeStream(stream: AudioStream): AudioStream {

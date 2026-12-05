@@ -1,4 +1,4 @@
-import type { IslandStateBus } from '../contracts.js';
+import type { HudStyle, IslandStateBus } from '../contracts.js';
 import type { Disposable, LifecycleScope } from '../core/lifecycle.js';
 import {
   computeBrightnessHudState,
@@ -61,6 +61,7 @@ export interface HudControllerOptions {
 export interface HudControllerSnapshot {
   readonly ready: boolean;
   readonly visible: boolean;
+  readonly style: HudStyle;
   readonly active: SystemHudState | null;
   readonly osdIntercepted: boolean;
 }
@@ -106,6 +107,7 @@ export function createHudController(
   const buildSnapshot = (): HudControllerSnapshot => ({
     ready,
     visible: activeHud !== null,
+    style: bus.getSnapshot().settings.hudStyle,
     active: activeHud,
     osdIntercepted: osdAdapter?.isInstalled() ?? false,
   });

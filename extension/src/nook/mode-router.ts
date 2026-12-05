@@ -1,12 +1,13 @@
 import type { IslandStateBus } from '../contracts.js';
 import type { Disposable } from '../core/lifecycle.js';
 
-export const NOOK_MODES = ['closed', 'nook', 'music', 'tray', 'mixer', 'timer'] as const;
+export const NOOK_MODES = ['closed', 'nook', 'music', 'mixer', 'tray', 'timer', 'bluetooth'] as const;
 export type NookMode = (typeof NOOK_MODES)[number];
 export type OpenNookMode = Exclude<NookMode, 'closed'>;
 
 export type ModeTransitionReason =
   | 'hover'
+  | 'scroll'
   | 'shortcut'
   | 'tab-click'
   | 'pill-click'

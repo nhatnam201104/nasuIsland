@@ -73,7 +73,10 @@ export {
 } from './monitors.js';
 export {
   buildInteractiveWidgetCard,
+  downsampleFftBands,
   getDedicatedTabWidgetIds,
+  parseDroppedUriList,
+  sanitizeLocalArtUrl,
   type BluetoothDeviceSnapshot,
   type BluetoothSurfaceSnapshot,
   type DownloadEntrySnapshot,
@@ -82,7 +85,11 @@ export {
   type MediaSurfaceSnapshot,
   type NookWidgetRenderEnv,
   type NookWidgetSurfaceProvider,
+  type PulseListRowSnapshot,
+  type PulseRingMetricSnapshot,
+  type PulseSeriesCardSnapshot,
   type PulseSurfaceSnapshot,
+  type TimerRulerTickSnapshot,
   type TimerSurfaceSnapshot,
   type TrackedActorSignal,
   type VolumeMixerOutputSnapshot,
@@ -93,10 +100,14 @@ export {
   createGjsShellSurfaceAdapter,
   createHeadlessShellSurfaceAdapter,
   loadGjsShellRuntimeModules,
+  resolveCompactNookColumnIds,
   type GjsActorLike,
+  type GjsCairoContextLike,
   type GjsClutterActorAlignLike,
   type GjsClutterAnimationModeLike,
+  type GjsClutterEventLike,
   type GjsClutterOrientationLike,
+  type GjsClutterScrollDirectionLike,
   type GjsGrapheneLike,
   type GjsLayoutManagerLike,
   type GjsPangoLike,
@@ -104,6 +115,7 @@ export {
   type GjsShellRuntimeModules,
   type GjsStBoxLayoutCtor,
   type GjsStButtonCtor,
+  type GjsStDrawingAreaCtor,
   type GjsStIconCtor,
   type GjsStLabelCtor,
   type GjsStPolicyTypeLike,
@@ -150,6 +162,7 @@ export interface ShellCoordinator extends Disposable {
   handleFocusWindowChanged(): boolean;
   handleToggleShortcut(): NookMode;
   toggleNookFromPill(target?: OpenNookMode): NookMode;
+  handleCenterScroll(direction: 'open' | 'close'): NookMode;
   closeNook(reason?: ModeTransitionReason): boolean;
   setNookMode(mode: NookMode): NookMode;
   toggleNook(target?: OpenNookMode): void;
@@ -566,6 +579,29 @@ export function createShellCoordinator(deps: ShellCoordinatorDeps): ShellCoordin
       const next = nook.setMode(target ?? 'nook', 'pill-click');
       renderAll();
       return next;
+    },
+
+    handleCenterScroll(direction: 'open' | 'close'): NookMode {
+      if (disposed) {
+        return nook.getMode();
+      }
+      if (direction === 'open') {
+        if (!nook.isOpen()) {
+          hover.pinNookOpen();
+          nook.setMode('nook', 'scroll');
+          renderAll();
+        }
+        return nook.getMode();
+      }
+      if (nook.isOpen()) {
+        if (nook.isEditMode()) {
+          nook.setEditMode(false);
+        }
+        nook.close('scroll');
+        hover.suppressHoverFor(DEFAULT_HOVER_CLOSE_COOLDOWN_MS);
+        renderAll();
+      }
+      return nook.getMode();
     },
 
     closeNook(reason: ModeTransitionReason = 'close-button'): boolean {

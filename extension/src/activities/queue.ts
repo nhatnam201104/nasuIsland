@@ -28,6 +28,7 @@ export interface ActivityWingContent {
   readonly icon: string;
   readonly label: string;
   readonly detail?: string;
+  readonly artUrl?: string;
   readonly progress?: number;
   readonly accent: WingAccent;
 }
@@ -312,6 +313,7 @@ export function createLiveActivityQueue(options: LiveActivityQueueOptions = {}):
           icon: 'audio-x-generic-symbolic',
           label: media.title,
           detail: media.artist,
+          ...(media.artUrl ? { artUrl: media.artUrl } : {}),
           accent: 'neutral',
         },
         rightWing: {

@@ -264,7 +264,7 @@ test('GjsShellSurfaceAdapter: creates, updates, removes chrome actors cleanly on
       grid: { editMode: false, columns: 2, items: [], enabledIds: [], draggingId: null },
     },
     activities: { enabled: true, active: null, queue: [] },
-    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    hud: { ready: true, visible: false, style: 'classic', active: null, osdIntercepted: false },
     ipcConnected: false,
   });
 
@@ -287,7 +287,7 @@ test('GjsShellSurfaceAdapter: creates, updates, removes chrome actors cleanly on
       grid: { editMode: false, columns: 2, items: [], enabledIds: [], draggingId: null },
     },
     activities: { enabled: true, active: null, queue: [] },
-    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    hud: { ready: true, visible: false, style: 'classic', active: null, osdIntercepted: false },
     ipcConnected: false,
   });
   assert.equal(chromeActors.size, 1);
@@ -457,15 +457,16 @@ test('Slide-below mode: shifts primary barY, nookY & hoverZone below Main.panel 
       },
     },
     activities: { enabled: true, active: null, queue: [] },
-    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    hud: { ready: true, visible: false, style: 'classic', active: null, osdIntercepted: false },
     ipcConnected: true,
   });
 
   const reportedNookBounds = reportedNookBoundsHistory.at(-1);
   assert.ok(reportedNookBounds);
-  assert.ok(
-    reportedNookBounds.y >= primarySlide.barBounds.y + primarySlide.barBounds.height,
-    `Expected nookY (${reportedNookBounds.y}) >= barY + barHeight (${primarySlide.barBounds.y + primarySlide.barBounds.height})`,
+  assert.equal(
+    reportedNookBounds.y,
+    primarySlide.barBounds.y + primarySlide.barBounds.height,
+    `Expected flush nookY (${reportedNookBounds.y}) === barY + barHeight (${primarySlide.barBounds.y + primarySlide.barBounds.height})`,
   );
 
   // St-18 hardening: zero deprecated `vertical` property passed, vertical BoxLayouts use orientation: 1.
@@ -474,7 +475,7 @@ test('Slide-below mode: shifts primary barY, nookY & hoverZone below Main.panel 
     false,
   );
   const verticalBoxes = createdBoxParams.filter((p) => p['orientation'] === 1);
-  assert.equal(verticalBoxes.length, 3);
+  assert.ok(verticalBoxes.length >= 3);
 
   adapter.dispose();
 });

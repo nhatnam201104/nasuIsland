@@ -359,3 +359,39 @@ msgstr "tệp"
 
 msgid "min"
 msgstr "p"
+
+msgid "HUD style"
+msgstr "Kiểu hiển thị HUD"
+
+msgid "Classic (Floating)"
+msgstr "Cổ điển (Nổi dưới thanh)"
+
+msgid "Inline (Top Bar)"
+msgstr "Nội tuyến (Trong thanh trên)"
+
+msgid "Edit layout"
+msgstr "Sửa lưới"
+
+msgid "Done editing"
+msgstr "Xong"
+
+msgid "+ Add"
+msgstr "+ Thêm"
+
+msgid "Move left"
+msgstr "Sang trái"
+
+msgid "Move right"
+msgstr "Sang phải"
+
+msgid "Visual Preview"
+msgstr "Xem trước trực quan"
+
+msgid "Click a card to switch surface material immediately"
+msgstr "Bấm vào thẻ để đổi ngay chất liệu bề mặt"
+
+msgid "Restore all 11 nasuIsland settings to their default values"
+msgstr "Đặt lại toàn bộ 11 thiết lập nasuIsland về giá trị mặc định"
+
+msgid "Mixer"
+msgstr "Bộ trộn"

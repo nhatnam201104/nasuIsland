@@ -18,6 +18,7 @@ export const EXTENSION_I18N_VI: Readonly<Record<string, string>> = {
   Media: 'Phương tiện',
   Lyrics: 'Lời bài hát',
   'Volume Mixer': 'Bộ trộn âm lượng',
+  Mixer: 'Bộ trộn',
   'System Pulse': 'Nhịp hệ thống',
   'File Tray': 'Khay tệp',
   Downloads: 'Tải xuống',
@@ -82,6 +83,19 @@ export const EXTENSION_I18N_VI: Readonly<Record<string, string>> = {
   streams: 'luồng',
   files: 'tệp',
   min: 'p',
+  'HUD style': 'Kiểu hiển thị HUD',
+  'Classic (Floating)': 'Cổ điển (Nổi dưới thanh)',
+  'Inline (Top Bar)': 'Nội tuyến (Trong thanh trên)',
+  'Edit layout': 'Sửa lưới',
+  'Done editing': 'Xong',
+  '+ Add': '+ Thêm',
+  'Move left': 'Sang trái',
+  'Move right': 'Sang phải',
+  'Visual Preview': 'Xem trước trực quan',
+  'Click a card to switch surface material immediately':
+    'Bấm vào thẻ để đổi ngay chất liệu bề mặt',
+  'Restore all 11 nasuIsland settings to their default values':
+    'Đặt lại toàn bộ 11 thiết lập nasuIsland về giá trị mặc định',
 };
 
 export const EXTENSION_I18N_EN: Readonly<Record<string, string>> = Object.fromEntries(

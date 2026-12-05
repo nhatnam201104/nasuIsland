@@ -1,5 +1,12 @@
 import Adw, { type ActionRow, type PreferencesWindow } from 'gi://Adw';
-import Gtk, { type Button, type Switch } from 'gi://Gtk';
+import Gtk, {
+  type Button,
+  type CairoContextLike,
+  type DrawingArea,
+  type Label,
+  type ListBoxRow,
+  type Switch,
+} from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {
@@ -8,6 +15,7 @@ import {
   HOVER_CENTER_HALF_WIDTH_MIN,
   HOVER_DELAY_MS_MAX,
   HOVER_DELAY_MS_MIN,
+  HUD_STYLES,
   PREFS_SCHEMA_ID,
   PULSE_VIEW_MODES,
   SETTINGS_HUB_PAGES,
@@ -21,7 +29,142 @@ import {
   translatePrefsLabel,
   type PrefsDefaults,
   type PrefsLanguage,
+  type PrefsSurfaceMaterial,
 } from './model.js';
+
+function drawRoundedRect(
+  cr: CairoContextLike,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, width / 2, height / 2);
+  cr.moveTo(x + r, y);
+  cr.lineTo(x + width - r, y);
+  cr.arc(x + width - r, y + r, r, -Math.PI / 2, 0);
+  cr.lineTo(x + width, y + height - r);
+  cr.arc(x + width - r, y + height - r, r, 0, Math.PI / 2);
+  cr.lineTo(x + r, y + height);
+  cr.arc(x + r, y + height - r, r, Math.PI / 2, Math.PI);
+  cr.lineTo(x, y + r);
+  cr.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+  cr.closePath();
+}
+
+function drawMaterialPreviewCanvas(
+  cr: CairoContextLike,
+  width: number,
+  height: number,
+  material: PrefsSurfaceMaterial,
+  selected: boolean,
+): void {
+  if (width < 4 || height < 4) {
+    return;
+  }
+
+  // Neutral dark desktop backdrop (Aesthetic v3 — zero AI neon gradients)
+  drawRoundedRect(cr, 1, 1, width - 2, height - 2, 12);
+  if (material === 'liquid-glass') {
+    cr.setSourceRGBA(0.14, 0.16, 0.20, 0.92);
+  } else {
+    cr.setSourceRGBA(0.08, 0.09, 0.11, 0.98);
+  }
+  cr.fill();
+
+  // Subtle neutral desktop light patch behind frosted glass so translucency is clear
+  if (material === 'liquid-glass') {
+    cr.setSourceRGBA(0.86, 0.88, 0.92, 0.14);
+    cr.arc(width * 0.28, height * 0.62, Math.min(width, height) * 0.36, 0, Math.PI * 2);
+    cr.fill();
+    cr.setSourceRGBA(0.75, 0.78, 0.84, 0.10);
+    cr.arc(width * 0.76, height * 0.45, Math.min(width, height) * 0.32, 0, Math.PI * 2);
+    cr.fill();
+  }
+
+  // Simulated 32px top bar strip
+  drawRoundedRect(cr, 8, 8, width - 16, 14, 7);
+  if (material === 'liquid-glass') {
+    cr.setSourceRGBA(0.07, 0.08, 0.11, 0.72);
+  } else {
+    cr.setSourceRGBA(0.05, 0.06, 0.08, 0.96);
+  }
+  cr.fill();
+
+  // Active workspace pill dot + center island pill on top bar
+  drawRoundedRect(cr, 14, 13, 12, 4, 2);
+  cr.setSourceRGBA(0.96, 0.96, 0.97, 0.92);
+  cr.fill();
+  drawRoundedRect(cr, width / 2 - 22, 11, 44, 8, 4);
+  cr.setSourceRGBA(0.04, 0.05, 0.07, 0.94);
+  cr.fill();
+
+  // Compact 3-column Nook Island tray flush under the top bar
+  const trayW = Math.min(width - 28, 176);
+  const trayX = (width - trayW) / 2;
+  const trayY = 22;
+  const trayH = Math.max(36, height - 34);
+  drawRoundedRect(cr, trayX, trayY, trayW, trayH, 11);
+  if (material === 'liquid-glass') {
+    cr.setSourceRGBA(0.09, 0.10, 0.14, 0.78);
+  } else {
+    cr.setSourceRGBA(0.06, 0.06, 0.08, 0.97);
+  }
+  cr.fill();
+
+  // Top-rim specular edge highlight
+  cr.setSourceRGBA(1, 1, 1, material === 'liquid-glass' ? 0.34 : 0.18);
+  cr.setLineWidth(1);
+  cr.moveTo(trayX + 12, trayY + 1);
+  cr.lineTo(trayX + trayW - 12, trayY + 1);
+  cr.stroke();
+
+  // Tray outline
+  drawRoundedRect(cr, trayX + 0.5, trayY + 0.5, trayW - 1, trayH - 1, 11);
+  cr.setSourceRGBA(1, 1, 1, material === 'liquid-glass' ? 0.22 : 0.12);
+  cr.setLineWidth(1);
+  cr.stroke();
+
+  // 3 mini weighted column hints + VDividers
+  const col1X = trayX + Math.round(trayW * 0.42);
+  const col2X = trayX + Math.round(trayW * 0.72);
+  cr.setSourceRGBA(1, 1, 1, 0.12);
+  cr.moveTo(col1X, trayY + 10);
+  cr.lineTo(col1X, trayY + trayH - 8);
+  cr.moveTo(col2X, trayY + 10);
+  cr.lineTo(col2X, trayY + trayH - 8);
+  cr.stroke();
+
+  // Mini monochrome FFT bars inside column 1
+  const barHeights = [8, 14, 11, 16, 9];
+  for (let i = 0; i < barHeights.length; i += 1) {
+    const bh = barHeights[i] ?? 10;
+    cr.setSourceRGBA(0.89, 0.89, 0.91, 0.86);
+    cr.rectangle(trayX + 12 + i * 6, trayY + trayH - 10 - bh, 3, bh);
+    cr.fill();
+  }
+
+  // Mini sparkline inside column 2
+  cr.setSourceRGBA(0.96, 0.96, 0.97, 0.88);
+  cr.setLineWidth(1.4);
+  cr.moveTo(col1X + 6, trayY + trayH - 14);
+  cr.lineTo(col1X + 16, trayY + trayH - 22);
+  cr.lineTo(col1X + 26, trayY + trayH - 17);
+  cr.lineTo(col1X + 38, trayY + trayH - 26);
+  cr.stroke();
+
+  // Mini amber timer indicator inside column 3
+  cr.setSourceRGBA(0.96, 0.62, 0.04, 0.95);
+  drawRoundedRect(cr, col2X + 10, trayY + trayH - 22, 18, 5, 2.5);
+  cr.fill();
+
+  // Outer selection border
+  drawRoundedRect(cr, 1.5, 1.5, width - 3, height - 3, 12);
+  cr.setSourceRGBA(1, 1, 1, selected ? 0.88 : 0.16);
+  cr.setLineWidth(selected ? 2 : 1);
+  cr.stroke();
+}
 
 export default class NasuIslandPreferences extends ExtensionPreferences {
   public override fillPreferencesWindow(window: PreferencesWindow): void {
@@ -34,8 +177,14 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       translatePrefsLabel(snapshot.language, msgid, (key) => this.gettext(key));
     const tm = (msgid: string): string => escapePangoMarkup(t(msgid));
 
-    window.set_default_size?.(760, 620);
+    window.set_default_size?.(840, 640);
     window.set_search_enabled?.(true);
+
+    const toastOverlay = new Adw.ToastOverlay();
+    const showToast = (titleKey: string): void => {
+      const toast = new Adw.Toast({ title: tm(titleKey), timeout: 3 });
+      toastOverlay.add_toast(toast);
+    };
 
     // Page 1: Appearance & Top Bar
     const appearanceSpec = SETTINGS_HUB_PAGES[0];
@@ -44,6 +193,75 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       title: t('Appearance & Top Bar'),
       icon_name: appearanceSpec?.iconName ?? 'preferences-desktop-appearance-symbolic',
     });
+
+    const previewGroup = new Adw.PreferencesGroup({
+      title: tm('Visual Preview'),
+      description: tm('Click a card to switch surface material immediately'),
+    });
+
+    const previewRowBox = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 12,
+      homogeneous: true,
+      hexpand: true,
+    });
+
+    const previewCards = new Map<
+      PrefsSurfaceMaterial,
+      {
+        readonly button: Button;
+        readonly canvas: DrawingArea;
+        readonly caption: Label;
+        readonly labelKey: string;
+      }
+    >();
+
+    const buildPreviewCard = (material: PrefsSurfaceMaterial, labelKey: string): Button => {
+      const cardInner = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 8,
+        margin_top: 8,
+        margin_bottom: 8,
+        margin_start: 8,
+        margin_end: 8,
+      });
+
+      const canvas = new Gtk.DrawingArea({
+        content_width: 230,
+        content_height: 98,
+        hexpand: true,
+      });
+      canvas.set_draw_func((_area, cr, w, h) => {
+        drawMaterialPreviewCanvas(cr, w, h, material, snapshot.material === material);
+      });
+
+      const caption = new Gtk.Label({
+        label: t(labelKey),
+        halign: Gtk.Align.CENTER,
+        css_classes: ['heading'],
+      });
+
+      cardInner.append(canvas);
+      cardInner.append(caption);
+
+      const cardButton = new Gtk.Button({
+        hexpand: true,
+        css_classes: ['card'],
+      });
+      cardButton.set_child(cardInner);
+      cardButton.connect('clicked', () => {
+        if (!syncingFromStore) {
+          controller.setMaterial(material);
+        }
+      });
+
+      previewCards.set(material, { button: cardButton, canvas, caption, labelKey });
+      return cardButton;
+    };
+
+    previewRowBox.append(buildPreviewCard('liquid-glass', 'Liquid Glass'));
+    previewRowBox.append(buildPreviewCard('classic', 'Classic'));
+    previewGroup.add(previewRowBox);
 
     const surfaceGroup = new Adw.PreferencesGroup({
       title: tm('Surface & Top Bar'),
@@ -80,8 +298,22 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       controller.setTopBarMode(next);
     });
 
+    const hudStyleRow = new Adw.ComboRow({
+      title: tm('HUD style'),
+      model: Gtk.StringList.new([t('Classic (Floating)'), t('Inline (Top Bar)')]),
+      selected: Math.max(0, HUD_STYLES.indexOf(snapshot.hudStyle)),
+    });
+    hudStyleRow.connect('notify::selected', () => {
+      if (syncingFromStore) {
+        return;
+      }
+      const next = HUD_STYLES[hudStyleRow.selected] ?? HUD_STYLES[0];
+      controller.setHudStyle(next);
+    });
+
     surfaceGroup.add(materialRow);
     surfaceGroup.add(topBarModeRow);
+    surfaceGroup.add(hudStyleRow);
 
     const hoverGroup = new Adw.PreferencesGroup({
       title: tm('Hover Trigger'),
@@ -131,6 +363,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     hoverGroup.add(hoverWidthRow);
     hoverGroup.add(hoverDelayRow);
 
+    appearancePage.add(previewGroup);
     appearancePage.add(surfaceGroup);
     appearancePage.add(hoverGroup);
 
@@ -288,6 +521,8 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       controlsBox.append(downBtn);
       controlsBox.append(toggle);
       row.add_suffix(controlsBox);
+      row.set_activatable_widget(toggle);
+
       widgetsGroup.add(row);
       widgetRowMap.set(descriptor.id, { row, toggle, upBtn, downBtn });
     }
@@ -319,7 +554,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
       }
       const res = controller.setToggleNookShortcut(shortcutRow.text);
       if (!res.ok) {
-        window.add_toast?.(new Adw.Toast({ title: tm('Invalid shortcut format'), timeout: 3 }));
+        showToast('Invalid shortcut format');
       }
     });
     shortcutsGroup.add(shortcutRow);
@@ -348,7 +583,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
 
     const resetRow = new Adw.ActionRow({
       title: tm('Reset to Defaults'),
-      subtitle: tm('Restore all 10 nasuIsland settings to their default values'),
+      subtitle: tm('Restore all 11 nasuIsland settings to their default values'),
     });
     const resetButton = new Gtk.Button({
       label: t('Reset to Defaults'),
@@ -357,7 +592,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     });
     resetButton.connect('clicked', () => {
       controller.resetAllToDefaults();
-      window.add_toast?.(new Adw.Toast({ title: tm('Settings restored to defaults'), timeout: 3 }));
+      showToast('Settings restored to defaults');
     });
     resetRow.add_suffix(resetButton);
     resetGroup.add(resetRow);
@@ -366,9 +601,121 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
     shortcutsPage.add(languageGroup);
     shortcutsPage.add(resetGroup);
 
-    window.add(appearancePage);
-    window.add(monitorsPage);
-    window.add(shortcutsPage);
+    // Hardware-style Left Navigation Sidebar (Adw.NavigationSplitView on Adw 1.9.1)
+    const contentStack = new Gtk.Stack({
+      transition_type: Gtk.StackTransitionType.CROSSFADE,
+      hexpand: true,
+      vexpand: true,
+    });
+    contentStack.add_named(appearancePage, 'appearance');
+    contentStack.add_named(monitorsPage, 'monitors-nook');
+    contentStack.add_named(shortcutsPage, 'shortcuts-language');
+    contentStack.set_visible_child_name('appearance');
+
+    const contentTitleLabel = new Gtk.Label({
+      label: t('Appearance & Top Bar'),
+      css_classes: ['title-4'],
+    });
+    const contentHeader = new Adw.HeaderBar({
+      title_widget: contentTitleLabel,
+      show_end_title_buttons: true,
+    });
+    const contentToolbar = new Adw.ToolbarView();
+    contentToolbar.add_top_bar(contentHeader);
+    contentToolbar.set_content(contentStack);
+
+    const sidebarList = new Gtk.ListBox({
+      selection_mode: Gtk.SelectionMode.SINGLE,
+      css_classes: ['navigation-sidebar'],
+    });
+
+    const sidebarEntries: {
+      readonly id: string;
+      readonly titleKey: string;
+      readonly label: Label;
+      readonly row: ListBoxRow;
+    }[] = [];
+
+    for (const spec of SETTINGS_HUB_PAGES) {
+      const rowBox = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 10,
+        margin_top: 8,
+        margin_bottom: 8,
+        margin_start: 10,
+        margin_end: 10,
+      });
+      rowBox.append(
+        new Gtk.Image({
+          icon_name: spec.iconName,
+          pixel_size: 16,
+          valign: Gtk.Align.CENTER,
+        }),
+      );
+      const label = new Gtk.Label({
+        label: t(spec.titleKey),
+        halign: Gtk.Align.START,
+        hexpand: true,
+      });
+      rowBox.append(label);
+      const listRow = new Gtk.ListBoxRow({
+        name: spec.id,
+        child: rowBox,
+      });
+      sidebarList.append(listRow);
+      sidebarEntries.push({ id: spec.id, titleKey: spec.titleKey, label, row: listRow });
+    }
+
+    let activePageId = 'appearance';
+    sidebarList.connect('row-selected', (_box, row) => {
+      if (!row) {
+        return;
+      }
+      const matched = sidebarEntries.find((entry) => entry.row === row);
+      if (matched) {
+        activePageId = matched.id;
+        contentStack.set_visible_child_name(matched.id);
+        contentTitleLabel.label = t(matched.titleKey);
+      }
+    });
+    if (sidebarEntries[0]) {
+      sidebarList.select_row(sidebarEntries[0].row);
+    }
+
+    const sidebarHeader = new Adw.HeaderBar({
+      title_widget: new Gtk.Label({
+        label: 'nasuIsland',
+        css_classes: ['title-4'],
+      }),
+      show_end_title_buttons: false,
+    });
+    const sidebarToolbar = new Adw.ToolbarView();
+    sidebarToolbar.add_top_bar(sidebarHeader);
+    sidebarToolbar.set_content(sidebarList);
+
+    const splitView = new Adw.NavigationSplitView({
+      min_sidebar_width: 220,
+      max_sidebar_width: 260,
+      sidebar: new Adw.NavigationPage({
+        title: 'nasuIsland',
+        tag: 'sidebar',
+        child: sidebarToolbar,
+      }),
+      content: new Adw.NavigationPage({
+        title: t('Appearance & Top Bar'),
+        tag: 'content',
+        child: contentToolbar,
+      }),
+    });
+
+    if (typeof window.set_content === 'function') {
+      toastOverlay.set_child(splitView);
+      window.set_content(toastOverlay);
+    } else {
+      window.add(appearancePage);
+      window.add(monitorsPage);
+      window.add(shortcutsPage);
+    }
 
     const applySnapshotToUi = (next: PrefsDefaults): void => {
       syncingFromStore = true;
@@ -378,6 +725,7 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
 
         materialRow.selected = Math.max(0, SURFACE_MATERIALS.indexOf(next.material));
         topBarModeRow.selected = Math.max(0, TOP_BAR_MODES.indexOf(next.topBarMode));
+        hudStyleRow.selected = Math.max(0, HUD_STYLES.indexOf(next.hudStyle));
         hoverWidthRow.value = next.hoverCenterHalfWidthPx;
         hoverDelayRow.value = next.hoverDelayMs;
         edpRow.active = next.enabledMonitors.includes('eDP-1');
@@ -387,6 +735,12 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
         pulseViewRow.selected = Math.max(0, PULSE_VIEW_MODES.indexOf(next.pulseViewMode));
         shortcutRow.text = next.toggleNookShortcut[0] ?? '';
         languageRow.selected = Math.max(0, UI_LANGUAGES.indexOf(next.language));
+
+        for (const [mat, card] of previewCards.entries()) {
+          const isSelected = next.material === mat;
+          card.caption.label = isSelected ? `✓ ${t(card.labelKey)}` : t(card.labelKey);
+          card.canvas.queue_draw();
+        }
 
         for (const descriptor of AVAILABLE_NOOK_WIDGETS) {
           const entry = widgetRowMap.get(descriptor.id);
@@ -405,6 +759,8 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
 
         if (languageChanged) {
           appearancePage.title = t('Appearance & Top Bar');
+          previewGroup.title = tm('Visual Preview');
+          previewGroup.description = tm('Click a card to switch surface material immediately');
           surfaceGroup.title = tm('Surface & Top Bar');
           surfaceGroup.description = tm('Neutral frosted glass styling and top bar integration');
           materialRow.title = tm('Surface material');
@@ -417,6 +773,9 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
             t('Auto-Hide'),
           ]);
           topBarModeRow.selected = Math.max(0, TOP_BAR_MODES.indexOf(next.topBarMode));
+          hudStyleRow.title = tm('HUD style');
+          hudStyleRow.model = Gtk.StringList.new([t('Classic (Floating)'), t('Inline (Top Bar)')]);
+          hudStyleRow.selected = Math.max(0, HUD_STYLES.indexOf(next.hudStyle));
           hoverGroup.title = tm('Hover Trigger');
           hoverGroup.description = tm('Configure center hover sensitivity on the top bar');
           hoverWidthRow.title = tm('Hover center half-width (px)');
@@ -464,8 +823,15 @@ export default class NasuIslandPreferences extends ExtensionPreferences {
           languageRow.selected = Math.max(0, UI_LANGUAGES.indexOf(next.language));
           resetGroup.title = tm('Reset');
           resetRow.title = tm('Reset to Defaults');
-          resetRow.subtitle = tm('Restore all 10 nasuIsland settings to their default values');
+          resetRow.subtitle = tm('Restore all 11 nasuIsland settings to their default values');
           resetButton.label = t('Reset to Defaults');
+
+          for (const entry of sidebarEntries) {
+            entry.label.label = t(entry.titleKey);
+            if (entry.id === activePageId) {
+              contentTitleLabel.label = t(entry.titleKey);
+            }
+          }
         }
       } finally {
         syncingFromStore = false;

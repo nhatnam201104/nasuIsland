@@ -196,6 +196,7 @@ export function createIntegratedNasuIslandApp(
   let runtimeBridge: GnomeRuntimeBridge | null = options.runtimeBridge ?? null;
   let started = false;
   let disposed = false;
+  let lyricsOpen = false;
 
   const forwardTimerActivity = (event: TimerLiveActivityEvent): void => {
     options.widgets?.timer?.onActivityChange?.(event);
@@ -387,6 +388,15 @@ export function createIntegratedNasuIslandApp(
       if (triggerRefresh && mixerHandle) {
         safeFireAndForget(mixerHandle.refresh());
       }
+      return;
+    }
+
+    if (mode === 'bluetooth') {
+      mediaHandle?.close();
+      pulseHandle?.close();
+      if (triggerRefresh && bluetoothHandle) {
+        safeFireAndForget(bluetoothHandle.refresh());
+      }
     }
   };
 
@@ -531,7 +541,14 @@ export function createIntegratedNasuIslandApp(
         return null;
       }
       const vm = sourceHandle.getViewModel();
-      const lyricsVm = lyricsHandle ? lyricsHandle.getViewModel().lyrics : vm.lyrics;
+      const lyricsVm =
+        vm.lyrics.lines.length > 0 || vm.lyrics.plainText
+          ? vm.lyrics
+          : lyricsHandle
+            ? lyricsHandle.getViewModel().lyrics
+            : vm.lyrics;
+      const prevLine =
+        lyricsVm.activeIndex > 0 ? (lyricsVm.lines[lyricsVm.activeIndex - 1]?.text ?? null) : null;
       const activeLine =
         lyricsVm.activeIndex >= 0 ? (lyricsVm.lines[lyricsVm.activeIndex]?.text ?? null) : null;
       const nextLine =
@@ -539,6 +556,7 @@ export function createIntegratedNasuIslandApp(
       return {
         title: vm.track.title,
         artist: vm.track.artist,
+        ...(vm.track.artUrl ? { artUrl: vm.track.artUrl } : {}),
         playbackStatus: vm.track.playbackStatus,
         canControl: vm.track.canControl,
         hasTrack: vm.track.hasTrack,
@@ -546,9 +564,11 @@ export function createIntegratedNasuIslandApp(
         elapsedLabel: vm.seekBar.elapsedLabel,
         durationLabel: vm.seekBar.durationLabel,
         fftBands: vm.fftBars.map((bar) => bar.value),
+        lyricsPrevLine: prevLine,
         lyricsActiveLine: activeLine,
         lyricsNextLine: nextLine,
         lyricsEmptyLabel: lyricsVm.emptyLabel,
+        lyricsOpen,
         onControl: (action) => {
           if (mediaHandle) {
             safeFireAndForget(mediaHandle.control(action));
@@ -558,6 +578,13 @@ export function createIntegratedNasuIslandApp(
           if (mediaHandle) {
             safeFireAndForget(mediaHandle.seekByRatio(ratio));
           }
+        },
+        onToggleLyrics: () => {
+          lyricsOpen = !lyricsOpen;
+          if (lyricsOpen && mediaHandle && vm.lyrics.lines.length === 0 && !vm.lyrics.plainText) {
+            safeFireAndForget(mediaHandle.fetchLyricsForActiveTrack());
+          }
+          coordinatorRef?.requestRender();
         },
       };
     },
@@ -594,6 +621,9 @@ export function createIntegratedNasuIslandApp(
           const nextPercent = Math.max(0, Math.min(200, (existing?.percent ?? 100) + deltaPercent));
           safeFireAndForget(raw.setStreamVolumePercent(streamId, nextPercent));
         },
+        onSetVolumePercent: (streamId, percent) => {
+          safeFireAndForget(raw.setStreamVolumePercent(streamId, percent));
+        },
         onSelectOutput: (outputId) => {
           safeFireAndForget(raw.setDefaultOutput(outputId));
         },
@@ -617,6 +647,7 @@ export function createIntegratedNasuIslandApp(
         temperatureC = null;
       }
       return {
+        viewMode: vm.viewMode,
         cpuPercent: latest?.cpuPercent ?? 0,
         ramPercent: computeRamPercent(latest),
         ramLabel: ramCard?.valueLabel ?? '0.0 / 0.0 GB',
@@ -625,6 +656,23 @@ export function createIntegratedNasuIslandApp(
         powerWatts: latest?.powerWatts ?? null,
         temperatureC,
         sampleCount: vm.sampleCount,
+        cards: vm.cards.map((c) => ({
+          id: c.id,
+          label: c.label,
+          valueLabel: c.valueLabel,
+          series: c.series,
+        })),
+        rings: vm.rings.map((r) => ({
+          id: r.id,
+          label: r.label,
+          fraction: r.fraction,
+          valueLabel: r.valueLabel,
+        })),
+        listRows: vm.listRows.map((row) => ({
+          id: row.id,
+          label: row.label,
+          valueLabel: row.valueLabel,
+        })),
       };
     },
 
@@ -641,6 +689,7 @@ export function createIntegratedNasuIslandApp(
         formattedTime: vm.formattedTime,
         progressRatio: vm.progressRatio,
         quickMinutes: vm.ruler.selectedMinutes,
+        rulerTicks: vm.ruler.ticks,
         canStart: vm.controls.canStart,
         canPause: vm.controls.canPause,
         canResume: vm.controls.canResume,
@@ -650,6 +699,9 @@ export function createIntegratedNasuIslandApp(
         },
         onSetQuickMinutes: (minutes) => {
           timerHandle.setQuickMinutes(minutes);
+        },
+        onScrollMinutes: (deltaMinutes) => {
+          timerHandle.scrollMinutes(deltaMinutes);
         },
         onStart: () => {
           timerHandle.start();
@@ -712,8 +764,16 @@ export function createIntegratedNasuIslandApp(
           progressRatio: dl.progressRatio,
           progressLabel: dl.progressLabel,
         })),
+        isDragOver: vm.dropZone.isDragOver,
+        dropHintLabel: vm.dropZone.hintLabel,
         emptyDownloadsLabel: vm.emptyDownloadsLabel,
         downloadsDirPath: downloadsDir,
+        onDropFiles: (paths) => {
+          raw.dropFiles(paths);
+        },
+        onDragOverChange: (active) => {
+          raw.setDragOver(active);
+        },
         onOpenPath: (targetPath) => {
           safeFireAndForget(raw.openPath(targetPath));
         },

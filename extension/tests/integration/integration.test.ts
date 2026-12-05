@@ -31,6 +31,7 @@ import {
   type GnomeRuntimeModules,
   type GSettingsLike,
 } from '../../src/integration/index.js';
+import { formatInputSourceShortCode } from '../../src/integration/gnome-runtime.js';
 import {
   createIpcClientHandle,
   type IpcTransport,
@@ -41,10 +42,17 @@ import {
 import {
   createHeadlessShellSurfaceAdapter,
   DEFAULT_DUAL_MONITORS,
+  downsampleFftBands,
+  parseDroppedUriList,
+  resolveCompactNookColumnIds,
+  sanitizeLocalArtUrl,
   type GjsActorLike,
+  type GjsCairoContextLike,
+  type GjsShellRuntimeModules,
 } from '../../src/shell/index.js';
 import {
   CORE_WIDGET_IDS,
+  snapMixerVolumePercent,
   type BluetoothWidgetHandle,
   type FileTrayWidgetHandle,
   type MediaWidgetHandle,
@@ -638,8 +646,8 @@ function createFakeGnomeRuntimeHarness() {
   };
 }
 
-test('GSettingsBridge: validates/clamps all 10 schema keys, hot-reloads bus, and syncs nook-widgets cleanly', () => {
-  assert.equal(ALL_GSETTINGS_SCHEMA_KEYS.length, 10);
+test('GSettingsBridge: validates/clamps all 11 schema keys, hot-reloads bus, and syncs nook-widgets cleanly', () => {
+  assert.equal(ALL_GSETTINGS_SCHEMA_KEYS.length, 11);
 
   const scope = new LifecycleScope();
   const settings = new FakeGSettings();
@@ -652,6 +660,7 @@ test('GSettingsBridge: validates/clamps all 10 schema keys, hot-reloads bus, and
   settings.setRaw(GSETTINGS_SCHEMA_KEYS.hoverCenterHalfWidthPx, 999);
   settings.setRaw(GSETTINGS_SCHEMA_KEYS.hoverDelayMs, -20);
   settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'pie');
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hudStyle, 'floating-invalid');
 
   const validated = readSettingsSnapshot(settings);
   assert.equal(validated.material, 'liquid-glass');
@@ -660,6 +669,7 @@ test('GSettingsBridge: validates/clamps all 10 schema keys, hot-reloads bus, and
   assert.equal(validated.hoverCenterHalfWidthPx, 320);
   assert.equal(validated.hoverDelayMs, 0);
   assert.equal(validated.pulseViewMode, 'cards');
+  assert.equal(validated.hudStyle, 'classic');
 
   const bridge = createGSettingsBridge({ scope, settings, bus });
   assert.equal(settings.activeSignalCount, 1);
@@ -1461,7 +1471,7 @@ test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss
   barSettingsBtn.emit('clicked');
   assert.equal(openPrefsCalls, 1);
 
-  // 2. Click center pill opens Nook with Clutter ease(), 2-column grid rows, St.ScrollView & Vietnamese labels.
+  // 2. Click center pill opens Nook with Clutter ease(), compact 3-column horizontal row, specular top-rim & Vietnamese labels.
   pillBtn.emit('clicked');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(app.coordinator.nook.isOpen(), true);
@@ -1469,21 +1479,28 @@ test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss
   const nookPanel = findActorByClass('nasu-nook-panel');
   assert.ok(nookPanel);
   assert.equal(nookPanel.clip_to_allocation, true);
+  assert.ok(nookPanel.height >= 185 && nookPanel.height <= 225, `Expected compact Nook height 185-225px, got ${nookPanel.height}`);
   assert.ok(nookPanel.easeCalls.length >= 1, 'Expected Nook entrance ease() animation');
   const nookNodes = walkActors(nookPanel);
+  assert.ok(nookNodes.some((n) => n.style_class.includes('nasu-nook-top-rim')));
   assert.ok(nookNodes.some((n) => n.style_class.includes('nasu-nook-scroll')));
   assert.equal(
-    nookNodes.filter((n) => n.style_class.includes('nasu-nook-grid-row')).length,
-    3,
-    '6 default widgets must form exactly 3 two-column rows',
+    nookNodes.filter((n) => n.style_class.includes('nasu-nook-compact-row')).length,
+    1,
+    'Default compact Nook must render a single weighted horizontal row',
+  );
+  assert.equal(
+    nookNodes.filter((n) => n.style_class.includes('nasu-nook-vdivider')).length,
+    2,
+    '3-column Nook must include 2 vertical dividers',
   );
   assert.ok(
     nookNodes.some((n) => n.label === 'Phương tiện' || n.text === 'Phương tiện'),
     'Vietnamese i18n must render tab/title in Vietnamese when language=vi',
   );
   assert.ok(
-    nookNodes.some((n) => n.text.includes('Trực tuyến')),
-    'Online daemon status pill must be localized in Vietnamese',
+    nookNodes.some((n) => n.style_class.includes('nasu-daemon-dot--online') && n.accessible_name === 'Trực tuyến'),
+    'Nook header must display compact localized Online status dot instead of duplicate text pill',
   );
   assert.ok(
     nookNodes.some((n) => n.text.includes('58°C')),
@@ -1494,7 +1511,9 @@ test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss
   settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'en');
   const nookNodesEn = walkActors(nookPanel);
   assert.ok(nookNodesEn.some((n) => n.label === 'Media' || n.text === 'Media'));
-  assert.ok(nookNodesEn.some((n) => n.text === 'Online'));
+  assert.ok(
+    nookNodesEn.some((n) => n.style_class.includes('nasu-daemon-dot--online') && n.accessible_name === 'Online'),
+  );
 
   // 3. Click center pill again closes Nook + enforces 350ms hover cooldown (pointer still on pill does NOT bounce open).
   pillBtn.emit('clicked');
@@ -1620,5 +1639,448 @@ test('PR #7 Overhaul: pill toggle + cooldown, close button, focus-window dismiss
   assert.equal(app.scope.activeCount, 0);
   assert.equal(displaySignals.activeSignalCount, 0);
   assert.equal(stageSignals.activeSignalCount, 0);
+  assert.equal(chromeActors.size, 0);
+});
+
+test('PR #8 UI parity (WP-1..WP-7): compact 3-col nook, media scrubber/FFT/lyrics L, Cairo pulse modes, HUD classic/inline, mixer snap, edit mode & top bar v3', async () => {
+  // Pure helper invariants (WP-1, WP-2, WP-4, WP-6, WP-7)
+  assert.deepEqual(
+    resolveCompactNookColumnIds(['media', 'volume-mixer', 'lyrics', 'pulse', 'downloads', 'bluetooth']),
+    ['media', 'pulse', 'timer'],
+  );
+  assert.deepEqual(resolveCompactNookColumnIds(['pulse', 'media', 'timer']), ['pulse', 'media', 'timer']);
+  assert.equal(sanitizeLocalArtUrl('file:///tmp/cover.png'), 'file:///tmp/cover.png');
+  assert.equal(sanitizeLocalArtUrl('https://evil.example/a.png'), null);
+  assert.equal(sanitizeLocalArtUrl('file:///tmp/bad"quote.png'), null);
+  assert.equal(
+    downsampleFftBands([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2], 8)
+      .length,
+    8,
+  );
+  assert.equal(snapMixerVolumePercent(97), 100);
+  assert.equal(snapMixerVolumePercent(103), 100);
+  assert.equal(snapMixerVolumePercent(96), 96);
+  assert.equal(snapMixerVolumePercent(145), 145);
+  assert.equal(snapMixerVolumePercent(250), 200);
+  assert.equal(formatInputSourceShortCode('Unikey', 'en'), 'vi');
+  assert.equal(formatInputSourceShortCode('us', 'vi'), 'en');
+  assert.deepEqual(
+    parseDroppedUriList('file:///home/nhatnam/a%20file.txt\r\n#comment\r\nfile:///tmp/b.pdf'),
+    ['/home/nhatnam/a file.txt', '/tmp/b.pdf'],
+  );
+
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  const stageSignals = new FakeSignalEmitter();
+  const chromeActors = new Map<FakeStActor, Record<string, boolean> | undefined>();
+  const cairoRepaints: string[] = [];
+
+  class FakeRichActor extends FakeStActor {
+    public label = '';
+    public icon_name = '';
+    public style = '';
+    public accessible_name = '';
+    public x_expand = false;
+    public y_expand = false;
+    public _delegate: unknown = undefined;
+    public readonly children: FakeRichActor[] = [];
+
+    public constructor(params?: Record<string, unknown>) {
+      super(params);
+      if (typeof params?.['label'] === 'string') {
+        this.label = params['label'];
+      }
+      if (typeof params?.['icon_name'] === 'string') {
+        this.icon_name = params['icon_name'];
+      }
+      if (typeof params?.['style'] === 'string') {
+        this.style = params['style'];
+      }
+      if (typeof params?.['accessible_name'] === 'string') {
+        this.accessible_name = params['accessible_name'];
+      }
+    }
+
+    public set_child(child: GjsActorLike | null): void {
+      this.children.length = 0;
+      if (child) {
+        this.children.push(child as FakeRichActor);
+      }
+    }
+
+    public add_child(child: GjsActorLike): void {
+      this.children.push(child as FakeRichActor);
+    }
+
+    public remove_all_children(): void {
+      this.children.length = 0;
+    }
+
+    public get_children(): readonly GjsActorLike[] {
+      return [...this.children];
+    }
+
+    public get_size(): readonly [number, number] {
+      return [Math.max(1, this.width), Math.max(1, this.height)];
+    }
+
+    public get_surface_size(): readonly [number, number] {
+      return [Math.max(10, this.width), Math.max(10, this.height)];
+    }
+
+    public get_context(): GjsCairoContextLike {
+      return {
+        save() {},
+        restore() {},
+        setSourceRGBA() {},
+        setLineWidth() {},
+        moveTo() {},
+        lineTo() {},
+        arc() {},
+        rectangle() {},
+        closePath() {},
+        clip() {},
+        stroke() {},
+        fill() {},
+        $dispose() {},
+      };
+    }
+
+    public queue_repaint(): void {
+      cairoRepaints.push(this.style_class);
+      this.emit('repaint', this);
+    }
+  }
+
+  const walk = (root: FakeRichActor): FakeRichActor[] => {
+    const out: FakeRichActor[] = [root];
+    for (const child of root.children) {
+      out.push(...walk(child));
+    }
+    return out;
+  };
+  const allNodes = (): FakeRichActor[] => {
+    const out: FakeRichActor[] = [];
+    for (const actor of chromeActors.keys()) {
+      out.push(...walk(actor as FakeRichActor));
+    }
+    return out;
+  };
+
+  const modules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: FakeRichActor as unknown as GjsShellRuntimeModules['St']['BoxLayout'],
+      Label: FakeRichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['Label']>,
+      Button: FakeRichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['Button']>,
+      Icon: FakeRichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['Icon']>,
+      ScrollView: FakeRichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['ScrollView']>,
+      DrawingArea: FakeRichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['DrawingArea']>,
+      PolicyType: { AUTOMATIC: 1, NEVER: 2 },
+    },
+    Main: {
+      layoutManager: {
+        monitors: [{ index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080 }],
+        primaryIndex: 0,
+        panelBox: { height: 32 },
+        addChrome(actor, params) {
+          chromeActors.set(actor as FakeRichActor, params);
+        },
+        removeChrome(actor) {
+          chromeActors.delete(actor as FakeRichActor);
+        },
+      },
+      panel: { visible: true, height: 32 },
+    },
+    Clutter: {
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 6, SCROLL: 8 },
+      ScrollDirection: { UP: 0, DOWN: 1, SMOOTH: 4 },
+      Orientation: { HORIZONTAL: 0, VERTICAL: 1 },
+      ActorAlign: { FILL: 0, START: 1, CENTER: 2, END: 3 },
+      AnimationMode: { EASE_OUT_BACK: 27, EASE_OUT_EXPO: 18, EASE_OUT_QUAD: 3, EASE_IN_QUAD: 2 },
+      KEY_Escape: 0xff1b,
+      EVENT_STOP: true,
+      EVENT_PROPAGATE: false,
+    },
+    inputSourceManager: {
+      currentSource: { id: 'Unikey', shortName: 'vi' },
+    },
+    global: {
+      stage: stageSignals,
+      workspace_manager: {
+        get_active_workspace_index: () => 1,
+        get_n_workspaces: () => 4,
+      },
+    },
+    hasShellGlobal: true,
+  };
+
+  let seekPositionMs: number | null = null;
+  let lastStreamVolume: number | null = null;
+  const resolveMockRpc = (method: string, params: Record<string, unknown>): Record<string, unknown> => {
+    if (method === 'media.listPlayers') {
+      return {
+        players: [
+          {
+            playerId: 'org.mpris.MediaPlayer2.spotify',
+            identity: 'Spotify',
+            playbackStatus: 'playing',
+            title: 'Midnight Signal',
+            artist: 'Nasu Ensemble',
+            album: 'Glass',
+            artUrl: 'file:///tmp/midnight.png',
+            durationMs: 200_000,
+            positionMs: seekPositionMs ?? 60_000,
+            canControl: true,
+          },
+        ],
+      };
+    }
+    if (method === 'media.seek') {
+      seekPositionMs = Number(params['positionMs'] ?? 0);
+      return { positionMs: seekPositionMs };
+    }
+    if (method === 'lyrics.get') {
+      return {
+        source: 'cache',
+        syncedLines: [
+          { timeMs: 50_000, text: 'Previous verse line' },
+          { timeMs: 95_000, text: 'Active chorus line' },
+          { timeMs: 140_000, text: 'Next refrain line' },
+        ],
+        plainLyrics: null,
+      };
+    }
+    if (method === 'audio.listStreams') {
+      return {
+        streams: [
+          {
+            id: 42,
+            appName: 'Firefox',
+            mediaName: 'YouTube',
+            volume: 1.0,
+            muted: false,
+          },
+        ],
+      };
+    }
+    if (method === 'audio.listOutputs') {
+      return {
+        outputs: [{ id: 1, name: 'alsa_out', description: 'Speakers', isDefault: true, volume: 0.7, muted: false }],
+      };
+    }
+    if (method === 'audio.setStreamVolume') {
+      lastStreamVolume = Number(params['volume'] ?? 1);
+      return { streamId: Number(params['streamId'] ?? 42), volume: lastStreamVolume };
+    }
+    if (method === 'pulse.getSnapshot') {
+      return {
+        timestampMs: 1_700_000_001_000,
+        cpuPercent: 34,
+        ramUsedMb: 8_192,
+        ramTotalMb: 16_384,
+        gpuPercent: 27,
+        netRxBps: 120_000,
+        netTxBps: 32_000,
+        powerWatts: 18.4,
+      };
+    }
+    if (method === 'bluetooth.listDevices') {
+      return {
+        devices: [
+          {
+            address: 'AA:BB:CC:DD:EE:01',
+            name: 'AirPods Pro',
+            icon: 'audio-headphones',
+            paired: true,
+            connected: true,
+            batteryPercent: 84,
+          },
+        ],
+      };
+    }
+    if (method === 'downloads.list') {
+      return { items: [] };
+    }
+    if (method === 'stream.subscribe' || method === 'stream.unsubscribe') {
+      return { channel: params['channel'], activeCount: 1 };
+    }
+    return {};
+  };
+
+  const mockTransport: IpcTransport = {
+    async connect(_socketPath, callbacks) {
+      let open = true;
+      return {
+        get isOpen() {
+          return open;
+        },
+        write(chunk: string) {
+          if (!open) {
+            return;
+          }
+          for (const line of chunk.split('\n')) {
+            const trimmed = line.trim();
+            if (trimmed.length === 0) {
+              continue;
+            }
+            const msg = decodeNdjsonLine(trimmed);
+            if (msg.kind === 'request') {
+              const result = resolveMockRpc(
+                msg.method,
+                (msg.params ?? {}) as Record<string, unknown>,
+              );
+              callbacks.onData(
+                encodeNdjsonLine({
+                  protocolVersion: IPC_PROTOCOL_VERSION,
+                  kind: 'response',
+                  id: msg.id,
+                  ok: true,
+                  result,
+                }),
+              );
+            }
+          }
+        },
+        dispose() {
+          if (!open) {
+            return;
+          }
+          open = false;
+          callbacks.onClose('client-disposed');
+        },
+      };
+    },
+  };
+
+  const ipc = createIpcClientHandle({
+    transport: mockTransport,
+  });
+  const bridge = createGnomeRuntimeBridge(modules);
+  const app = createIntegratedNasuIslandApp({
+    settings,
+    ipc,
+    timerDriver,
+    runtimeBridge: bridge,
+    autoConnectIpc: false,
+  });
+  app.start();
+  await ipc.connect();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // WP-4: Top Bar has workspace pill dots (active index 1) and input-source 'vi'
+  const wsDots = allNodes().filter((n) => n.style_class.includes('nasu-ws-dot'));
+  assert.equal(wsDots.length, 4);
+  assert.ok(wsDots[1]?.style_class.includes('nasu-ws-dot--active'));
+  const inputPill = allNodes().find((n) => n.style_class.includes('nasu-input-source-pill'));
+  assert.equal(inputPill?.text, 'vi');
+
+  // WP-1: Scroll DOWN on center bar opens compact Nook; scroll UP closes it
+  stageSignals.emit('captured-event', {
+    type: () => 8,
+    get_coords: () => [960, 12] as const,
+    get_scroll_direction: () => 1,
+  } satisfies GnomeClutterEventLike);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.coordinator.nook.isOpen(), true);
+  assert.equal(app.coordinator.nook.getMode(), 'nook');
+
+  // WP-2: Compact Nook renders album cover, FFT bars, and interactive scrubber
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-media-cover--image')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-fft-bar')));
+  const scrubber = allNodes().find((n) => n.style_class.includes('nasu-media-scrubber'));
+  assert.ok(scrubber);
+  scrubber.width = 200;
+  scrubber.emit('button-press-event', { get_coords: () => [100, 5] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(seekPositionMs, 100_000);
+
+  // WP-2: Dedicated Media tab + "L" button opens 3-tier Synced Lyrics column
+  app.coordinator.setNookMode('music');
+  await new Promise((resolve) => setImmediate(resolve));
+  const lyricsBtn = allNodes().find((n) => n.style_class.includes('nasu-lyrics-toggle-btn'));
+  assert.ok(lyricsBtn);
+  lyricsBtn.emit('clicked');
+  const lyricsNodes = allNodes();
+  assert.ok(lyricsNodes.some((n) => n.style_class.includes('nasu-lyrics-prev') && n.text.includes('Previous verse')));
+  assert.ok(lyricsNodes.some((n) => n.style_class.includes('nasu-lyrics-active') && n.text.includes('Active chorus')));
+  assert.ok(lyricsNodes.some((n) => n.style_class.includes('nasu-lyrics-next') && n.text.includes('Next refrain')));
+
+  // WP-3: System Pulse switches live across cards -> rings -> list with GPU %
+  app.coordinator.setNookMode('nook');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-pulse-sparkline')));
+  assert.ok(allNodes().some((n) => n.text.includes('GPU 27%')));
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'rings');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-pulse-ring-canvas')));
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'list');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-pulse-list-row')));
+  assert.ok(cairoRepaints.length >= 2);
+
+  // WP-5: Volume HUD 16 ascending staircase segments + boost amber + Classic -> Inline switch
+  app.coordinator.hud.showVolume(1.5, false);
+  const hudSegments = allNodes().filter((n) => n.style_class.includes('nasu-hud-volume-segment'));
+  assert.equal(hudSegments.length, 16);
+  assert.ok((hudSegments[15]?.height ?? 0) > (hudSegments[0]?.height ?? 0));
+  assert.ok(hudSegments.some((n) => n.style_class.includes('nasu-hud-volume-segment--boost')));
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hudStyle, 'inline');
+  assert.equal(allNodes().some((n) => n.style_class.includes('nasu-hud-pill')), false);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-island-core--inline-hud')));
+  // Brightness HUD fine badge 1/64
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.hudStyle, 'classic');
+  app.coordinator.hud.showBrightness(0.5, 'fine', 'eDP-1');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-hud-brightness-head')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-hud-fine-badge') && n.text === '1/64'));
+
+  // WP-6: Volume Mixer smooth slider 0-200% with unity snap at 100%
+  app.coordinator.setNookMode('mixer');
+  await new Promise((resolve) => setImmediate(resolve));
+  const mixerSlider = allNodes().find((n) => n.style_class.includes('nasu-mixer-slider'));
+  assert.ok(mixerSlider);
+  mixerSlider.width = 200;
+  // 101px / 200px => 101% => snaps to 100% (1.0)
+  mixerSlider.emit('button-press-event', { get_coords: () => [101, 10] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lastStreamVolume, 1.0);
+  // 150px / 200px => 150% => boost (1.5)
+  const mixerSlider2 = allNodes().find((n) => n.style_class.includes('nasu-mixer-slider'));
+  assert.ok(mixerSlider2);
+  mixerSlider2.width = 200;
+  mixerSlider2.emit('button-press-event', { get_coords: () => [150, 10] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lastStreamVolume, 1.5);
+
+  // WP-7: File Tray DropArea DND + TimerRuler + Edit Mode directly on Nook header
+  app.coordinator.setNookMode('tray');
+  const dropZone = allNodes().find((n) => n.style_class.includes('nasu-tray-dropzone'));
+  assert.ok(dropZone && typeof dropZone._delegate === 'object');
+  const delegate = dropZone._delegate as { acceptDrop: (source: unknown) => boolean };
+  assert.equal(delegate.acceptDrop({ uriList: 'file:///tmp/demo-report.pdf' }), true);
+  assert.ok(allNodes().some((n) => n.text.includes('demo-report.pdf')));
+
+  app.coordinator.setNookMode('timer');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-timer-ruler')));
+
+  app.coordinator.setNookMode('nook');
+  const editBtn = allNodes().find((n) => n.style_class.includes('nasu-nook-edit-btn'));
+  assert.ok(editBtn);
+  editBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isEditMode(), true);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-edit-remove-btn')));
+  const addSlot = allNodes().find((n) => n.style_class.includes('nasu-edit-add-slot'));
+  assert.ok(addSlot);
+  addSlot.emit('clicked');
+  assert.ok(settings.get_strv(GSETTINGS_SCHEMA_KEYS.nookWidgets).includes('timer'));
+  editBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.isEditMode(), false);
+
+  // Scroll UP on center bar closes Nook cleanly
+  stageSignals.emit('captured-event', {
+    type: () => 8,
+    get_coords: () => [960, 12] as const,
+    get_scroll_direction: () => 0,
+  } satisfies GnomeClutterEventLike);
+  assert.equal(app.coordinator.nook.isOpen(), false);
+
+  app.dispose();
+  assert.equal(app.scope.activeCount, 0);
   assert.equal(chromeActors.size, 0);
 });

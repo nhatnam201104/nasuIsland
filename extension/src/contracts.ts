@@ -14,6 +14,7 @@ export type SurfaceMaterial = 'liquid-glass' | 'classic';
 export type TopBarMode = 'seamless-full-width' | 'slide-below' | 'auto-hide';
 export type UiLanguage = 'vi' | 'en';
 export type PulseViewMode = 'cards' | 'rings' | 'list';
+export type HudStyle = 'classic' | 'inline';
 
 export interface ExtensionSettingsSnapshot {
   readonly material: SurfaceMaterial;
@@ -25,6 +26,7 @@ export interface ExtensionSettingsSnapshot {
   readonly nookWidgets: readonly string[];
   readonly liveActivitiesEnabled: boolean;
   readonly pulseViewMode: PulseViewMode;
+  readonly hudStyle: HudStyle;
   readonly toggleNookShortcut: readonly string[];
 }
 
@@ -105,6 +107,7 @@ export const DEFAULT_SETTINGS_SNAPSHOT: ExtensionSettingsSnapshot = {
   nookWidgets: ['media', 'volume-mixer', 'lyrics', 'pulse', 'downloads', 'bluetooth'],
   liveActivitiesEnabled: true,
   pulseViewMode: 'cards',
+  hudStyle: 'classic',
   toggleNookShortcut: ['<Super>i'],
 };
 
