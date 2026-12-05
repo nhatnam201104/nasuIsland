@@ -13,6 +13,18 @@ export interface TrackedActorSignal {
   readonly id: number;
 }
 
+export interface MediaPlayerChipSnapshot {
+  readonly playerId: string;
+  readonly identity: string;
+  readonly isSelected: boolean;
+  readonly isPlaying: boolean;
+}
+
+export interface LyricsLineSnapshot {
+  readonly timeMs: number;
+  readonly text: string;
+}
+
 export interface MediaSurfaceSnapshot {
   readonly title: string;
   readonly artist: string;
@@ -24,14 +36,24 @@ export interface MediaSurfaceSnapshot {
   readonly elapsedLabel: string;
   readonly durationLabel: string;
   readonly fftBands: readonly number[];
+  readonly players?: readonly MediaPlayerChipSnapshot[];
   readonly lyricsPrevLine: string | null;
   readonly lyricsActiveLine: string | null;
   readonly lyricsNextLine: string | null;
+  readonly lyricsLoading?: boolean;
+  readonly lyricsLoadingLabel?: string;
+  readonly lyricsLines?: readonly LyricsLineSnapshot[];
+  readonly lyricsActiveIndex?: number;
+  readonly lyricsPlainText?: string | null;
   readonly lyricsEmptyLabel: string;
   readonly lyricsOpen: boolean;
+  readonly lyricsExpanded?: boolean;
   readonly onControl: (action: 'previous' | 'playPause' | 'next') => void;
   readonly onSeekRatio: (ratio: number) => void;
+  readonly onSelectPlayer?: (playerId: string) => void;
+  readonly onOpenMixer?: () => void;
   readonly onToggleLyrics: () => void;
+  readonly onToggleLyricsExpanded?: () => void;
 }
 
 export interface VolumeMixerStreamSnapshot {
@@ -77,7 +99,7 @@ export interface PulseRingMetricSnapshot {
 }
 
 export interface PulseListRowSnapshot {
-  readonly id: 'cpu' | 'ram' | 'gpu' | 'net-rx' | 'net-tx' | 'power';
+  readonly id: 'cpu' | 'ram' | 'gpu' | 'disk' | 'battery' | 'net-rx' | 'net-tx' | 'power';
   readonly label: string;
   readonly valueLabel: string;
 }
@@ -88,6 +110,11 @@ export interface PulseSurfaceSnapshot {
   readonly ramPercent: number;
   readonly ramLabel: string;
   readonly gpuPercent: number | null;
+  readonly diskPercent?: number | null;
+  readonly diskLabel?: string;
+  readonly batteryPercent?: number | null;
+  readonly batteryCharging?: boolean;
+  readonly batteryLabel?: string;
   readonly networkLabel: string;
   readonly powerWatts: number | null;
   readonly temperatureC: number | null;
@@ -105,8 +132,10 @@ export interface TimerRulerTickSnapshot {
 
 export interface TimerSurfaceSnapshot {
   readonly mode: 'quick-timer' | 'pomodoro';
+  readonly phase?: 'work' | 'short-break' | 'long-break';
   readonly phaseLabel: string;
   readonly status: 'idle' | 'running' | 'paused' | 'completed';
+  readonly doneLabel?: string;
   readonly formattedTime: string;
   readonly progressRatio: number;
   readonly quickMinutes: number;
@@ -115,6 +144,7 @@ export interface TimerSurfaceSnapshot {
   readonly canPause: boolean;
   readonly canResume: boolean;
   readonly canReset: boolean;
+  readonly canSkipPhase?: boolean;
   readonly onSetMode: (mode: 'quick-timer' | 'pomodoro') => void;
   readonly onSetQuickMinutes: (minutes: number) => void;
   readonly onScrollMinutes: (deltaMinutes: number) => void;
@@ -122,6 +152,7 @@ export interface TimerSurfaceSnapshot {
   readonly onPause: () => void;
   readonly onResume: () => void;
   readonly onReset: () => void;
+  readonly onSkipPhase?: () => void;
 }
 
 export interface BluetoothDeviceSnapshot {
@@ -178,6 +209,12 @@ export interface NookWidgetSurfaceProvider {
   getTimerView(): TimerSurfaceSnapshot | null;
   getBluetoothView(): BluetoothSurfaceSnapshot | null;
   getFileTrayView(): FileTraySurfaceSnapshot | null;
+}
+
+export interface InteractiveWidgetCardHandle {
+  readonly widgetId: string;
+  readonly actor: GjsActorLike;
+  update(provider: NookWidgetSurfaceProvider): void;
 }
 
 export interface NookWidgetRenderEnv {
@@ -585,6 +622,11 @@ function createActionButton(
   return button;
 }
 
+interface InteractiveScrubberHandle {
+  readonly actor: GjsActorLike;
+  updateRatio(ratio: number): void;
+}
+
 function createInteractiveScrubber(
   env: NookWidgetRenderEnv,
   ratio: number,
@@ -593,10 +635,12 @@ function createInteractiveScrubber(
     readonly onSeekRatio: (ratio: number) => void;
     readonly enabled: boolean;
   },
-): GjsActorLike {
+): InteractiveScrubberHandle {
   const { modules, signals } = env;
   const widthPx = Math.max(60, Math.round(options.widthPx));
-  const clampedRatio = clampUnit(ratio);
+  let currentRatio = clampUnit(ratio);
+  let hovered = false;
+  let dragging = false;
 
   const wrapper = new modules.St.BoxLayout({
     style_class: 'nasu-media-scrubber',
@@ -611,28 +655,44 @@ function createInteractiveScrubber(
     x_expand: true,
     can_focus: false,
   });
-  track.set_size(widthPx, 5);
 
-  const fillWidth = Math.round(widthPx * clampedRatio);
-  if (fillWidth >= 1) {
-    const fill = new modules.St.BoxLayout({
-      style_class: 'nasu-media-progress-fill',
-      can_focus: false,
-    });
-    fill.set_size(Math.max(2, fillWidth), 5);
-    track.add_child?.(fill);
-  }
+  const fill = new modules.St.BoxLayout({
+    style_class: 'nasu-media-progress-fill',
+    can_focus: false,
+  });
+  track.add_child?.(fill);
   wrapper.add_child?.(track);
 
+  const syncVisuals = (): void => {
+    const isThick = hovered || dragging;
+    const heightPx = isThick ? 8 : 4;
+    const fillWidth = Math.round(widthPx * currentRatio);
+    wrapper.style_class = isThick
+      ? 'nasu-media-scrubber nasu-media-scrubber--hover'
+      : 'nasu-media-scrubber';
+    track.set_size(widthPx, heightPx);
+    fill.visible = fillWidth >= 1;
+    fill.set_size(Math.max(2, fillWidth), heightPx);
+  };
+
+  syncVisuals();
+
   if (options.enabled) {
-    let dragging = false;
     const stop = modules.Clutter?.EVENT_STOP ?? true;
     const propagate = modules.Clutter?.EVENT_PROPAGATE ?? false;
 
+    connectSignal(wrapper, signals, 'enter-event', () => {
+      hovered = true;
+      syncVisuals();
+      return propagate;
+    });
     connectSignal(wrapper, signals, 'button-press-event', (_actor, rawEvent) => {
       dragging = true;
+      syncVisuals();
       const nextRatio = computePointerRatioX(wrapper, rawEvent, widthPx);
       if (nextRatio !== null) {
+        currentRatio = nextRatio;
+        syncVisuals();
         options.onSeekRatio(nextRatio);
       }
       return stop;
@@ -643,21 +703,92 @@ function createInteractiveScrubber(
       }
       const nextRatio = computePointerRatioX(wrapper, rawEvent, widthPx);
       if (nextRatio !== null) {
+        currentRatio = nextRatio;
+        syncVisuals();
         options.onSeekRatio(nextRatio);
       }
       return stop;
     });
     connectSignal(wrapper, signals, 'button-release-event', () => {
       dragging = false;
+      syncVisuals();
       return propagate;
     });
     connectSignal(wrapper, signals, 'leave-event', () => {
+      hovered = false;
       dragging = false;
+      syncVisuals();
       return propagate;
     });
   }
 
-  return wrapper;
+  return {
+    actor: wrapper,
+    updateRatio(nextRatio: number): void {
+      currentRatio = clampUnit(nextRatio);
+      syncVisuals();
+    },
+  };
+}
+
+export function createLocalCoverImageActor(
+  modules: GjsShellRuntimeModules,
+  artUrl: string | undefined,
+  sizePx: number,
+  baseStyleClass: string,
+  radiusPx: number,
+): GjsActorLike | null {
+  const safeArtUrl = sanitizeLocalArtUrl(artUrl);
+  if (!safeArtUrl) {
+    return null;
+  }
+
+  const gioFileFactory = modules.Gio?.File;
+  if (gioFileFactory?.new_for_uri) {
+    try {
+      const gfile = gioFileFactory.new_for_uri(safeArtUrl);
+      if (!gfile) {
+        return null;
+      }
+      if (typeof gfile.query_exists === 'function' && !gfile.query_exists(null)) {
+        return null;
+      }
+      const FileIconCtor = modules.Gio?.FileIcon;
+      const IconCtor = modules.St.Icon;
+      if (FileIconCtor && IconCtor) {
+        const gicon = new FileIconCtor({ file: gfile });
+        const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
+        const frame = new modules.St.BoxLayout({
+          style_class: `${baseStyleClass} ${baseStyleClass}--image`,
+          clip_to_allocation: true,
+          can_focus: false,
+          ...(alignCenter !== undefined ? { x_align: alignCenter, y_align: alignCenter } : {}),
+        });
+        frame.set_size(sizePx, sizePx);
+        frame.style = `border-radius: ${radiusPx}px;`;
+        const icon = new IconCtor({
+          gicon,
+          icon_size: sizePx,
+          style_class: 'nasu-media-cover-icon',
+        });
+        icon.set_size(sizePx, sizePx);
+        frame.add_child?.(icon);
+        return frame;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  // Fallback for headless test mocks that omit Gio.FileIcon while validating sanitized file:// art URLs.
+  const cover = new modules.St.BoxLayout({
+    style_class: `${baseStyleClass} ${baseStyleClass}--image`,
+    clip_to_allocation: true,
+    can_focus: false,
+  });
+  cover.set_size(sizePx, sizePx);
+  cover.style = `background-image: url("${safeArtUrl}"); background-size: ${sizePx}px ${sizePx}px; border-radius: ${radiusPx}px;`;
+  return cover;
 }
 
 function createAlbumCoverActor(
@@ -666,15 +797,16 @@ function createAlbumCoverActor(
   sizePx: number,
   isPlaying: boolean,
 ): GjsActorLike {
-  const safeArtUrl = sanitizeLocalArtUrl(artUrl);
-  if (safeArtUrl) {
-    const cover = new env.modules.St.BoxLayout({
-      style_class: 'nasu-media-cover nasu-media-cover--image',
-      can_focus: false,
-    });
-    cover.set_size(sizePx, sizePx);
-    cover.style = `background-image: url("${safeArtUrl}"); background-size: ${sizePx}px ${sizePx}px; border-radius: ${sizePx >= 64 ? 12 : 8}px;`;
-    return cover;
+  const radiusPx = sizePx >= 64 ? 12 : 8;
+  const localCover = createLocalCoverImageActor(
+    env.modules,
+    artUrl,
+    sizePx,
+    'nasu-media-cover',
+    radiusPx,
+  );
+  if (localCover) {
+    return localCover;
   }
 
   // Fallback monochrome v3 vinyl disc drawn with Cairo (0 AI gradients).
@@ -723,7 +855,8 @@ function appendCardHeader(
   iconName: string,
   titleText: string,
   badgeText?: string,
-): void {
+  badgeExtraClass?: string,
+): GjsActorLike | null {
   const { modules } = env;
   const LabelCtor = modules.St.Label;
   const IconCtor = modules.St.Icon;
@@ -746,6 +879,7 @@ function appendCardHeader(
     );
   }
 
+  let badgeLabel: GjsActorLike | null = null;
   if (LabelCtor) {
     header.add_child?.(
       new LabelCtor({
@@ -755,17 +889,18 @@ function appendCardHeader(
       }),
     );
 
-    if (badgeText && badgeText.length > 0) {
-      header.add_child?.(
-        new LabelCtor({
-          style_class: 'nasu-card-badge',
-          text: badgeText,
-        }),
-      );
+    if (badgeText !== undefined) {
+      badgeLabel = new LabelCtor({
+        style_class: badgeExtraClass ? `nasu-card-badge ${badgeExtraClass}` : 'nasu-card-badge',
+        text: badgeText,
+      });
+      badgeLabel.visible = badgeText.length > 0;
+      header.add_child?.(badgeLabel);
     }
   }
 
   card.add_child?.(header);
+  return badgeLabel;
 }
 
 function resolveBluetoothIconName(icon: string): string {
@@ -785,21 +920,21 @@ function resolveBluetoothIconName(icon: string): string {
   return 'bluetooth-active-symbolic';
 }
 
+interface FftStripHandle {
+  readonly actor: GjsActorLike;
+  update(bands: readonly number[], isPlaying: boolean): void;
+}
+
 function buildFftStrip(
   env: NookWidgetRenderEnv,
   bands: readonly number[],
   barCount: number,
   maxHeightPx: number,
   isPlaying: boolean,
-): GjsActorLike {
+): FftStripHandle {
   const { modules } = env;
   const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
   const alignEnd = modules.Clutter?.ActorAlign?.END;
-
-  const sampled =
-    bands.length > 0
-      ? downsampleFftBands(bands, barCount)
-      : new Array<number>(barCount).fill(0);
 
   const fftRow = new modules.St.BoxLayout({
     style_class: 'nasu-fft-row',
@@ -809,81 +944,274 @@ function buildFftStrip(
   });
 
   const barWidth = barCount > 10 ? 4 : 3;
-  for (let i = 0; i < sampled.length; i += 1) {
-    const level = sampled[i] ?? 0;
-    const minH = isPlaying ? 4 : 3;
-    const heightPx = Math.max(minH, Math.round(minH + level * Math.max(4, maxHeightPx - minH)));
+  const bars: GjsActorLike[] = [];
+  for (let i = 0; i < barCount; i += 1) {
     const bar = new modules.St.BoxLayout({
       style_class: 'nasu-fft-bar',
       can_focus: false,
       ...(alignEnd !== undefined ? { y_align: alignEnd } : {}),
     });
-    bar.set_size(barWidth, heightPx);
     fftRow.add_child?.(bar);
+    bars.push(bar);
   }
-  return fftRow;
+
+  const update = (nextBands: readonly number[], playing: boolean): void => {
+    const sampled =
+      nextBands.length > 0
+        ? downsampleFftBands(nextBands, barCount)
+        : new Array<number>(barCount).fill(0);
+    const minH = playing ? 4 : 3;
+    const dynamicSpan = Math.max(4, maxHeightPx - minH);
+    for (let i = 0; i < bars.length; i += 1) {
+      const level = clampUnit(sampled[i] ?? 0);
+      const perceptual = level > 0.001 ? Math.pow(level, 0.78) : 0;
+      const heightPx = Math.max(minH, Math.round(minH + perceptual * dynamicSpan));
+      bars[i]?.set_size(barWidth, heightPx);
+    }
+  };
+
+  update(bands, isPlaying);
+
+  return {
+    actor: fftRow,
+    update,
+  };
+}
+
+interface LyricsColumnHandle {
+  readonly actor: GjsActorLike;
+  update(view: MediaSurfaceSnapshot): void;
+}
+
+function resolveLyricsActiveIndex(view: MediaSurfaceSnapshot): number {
+  const lines = view.lyricsLines ?? [];
+  if (lines.length === 0) {
+    return -1;
+  }
+  if (typeof view.lyricsActiveIndex === 'number' && Number.isFinite(view.lyricsActiveIndex)) {
+    return Math.max(0, Math.min(lines.length - 1, Math.round(view.lyricsActiveIndex)));
+  }
+  return 0;
 }
 
 function buildLyricsColumn(
   env: NookWidgetRenderEnv,
   view: MediaSurfaceSnapshot,
   maxChars: number,
-): GjsActorLike {
-  const { modules } = env;
+): LyricsColumnHandle {
+  const { modules, translate } = env;
   const LabelCtor = modules.St.Label;
+  const ScrollViewCtor = modules.St.ScrollView;
+  const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
   const vertical = modules.Clutter?.Orientation?.VERTICAL ?? 1;
+  const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
 
   const pane = new modules.St.BoxLayout({
-    style_class: 'nasu-lyrics-pane',
+    style_class: view.lyricsExpanded
+      ? 'nasu-lyrics-pane nasu-lyrics-pane--expanded'
+      : 'nasu-lyrics-pane',
     orientation: vertical,
     x_expand: true,
     can_focus: false,
   });
 
   if (!LabelCtor) {
-    return pane;
+    return { actor: pane, update: () => {} };
   }
 
-  if (view.lyricsActiveLine) {
-    if (view.lyricsPrevLine) {
-      pane.add_child?.(
-        new LabelCtor({
-          style_class: 'nasu-lyrics-prev',
-          text: clampText(view.lyricsPrevLine, maxChars),
-        }),
-      );
-    }
-    pane.add_child?.(
-      new LabelCtor({
-        style_class: 'nasu-lyrics-active',
-        text: clampText(view.lyricsActiveLine, maxChars),
-      }),
-    );
-    if (view.lyricsNextLine) {
-      pane.add_child?.(
-        new LabelCtor({
-          style_class: 'nasu-lyrics-next',
-          text: clampText(view.lyricsNextLine, maxChars),
-        }),
-      );
-    }
-  } else {
-    pane.add_child?.(
-      new LabelCtor({
-        style_class: 'nasu-lyrics-empty',
-        text: view.lyricsEmptyLabel,
+  const headerRow = new modules.St.BoxLayout({
+    style_class: 'nasu-lyrics-header',
+    orientation: horizontal,
+    x_expand: true,
+    can_focus: false,
+    ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+  });
+  headerRow.add_child?.(
+    new LabelCtor({
+      style_class: 'nasu-section-caption',
+      text: translate('Lyrics'),
+      x_expand: true,
+    }),
+  );
+  if (view.onToggleLyricsExpanded) {
+    const toggleExpand = view.onToggleLyricsExpanded;
+    headerRow.add_child?.(
+      createActionButton(env, {
+        styleClass: view.lyricsExpanded
+          ? 'nasu-lyrics-expand-btn nasu-lyrics-expand-btn--active'
+          : 'nasu-lyrics-expand-btn',
+        label: view.lyricsExpanded ? translate('Collapse') : translate('Expand'),
+        accessibleName: view.lyricsExpanded ? translate('Collapse') : translate('Expand'),
+        onClick: () => toggleExpand(),
       }),
     );
   }
+  pane.add_child?.(headerRow);
 
-  return pane;
+  if (view.lyricsLoading) {
+    pane.add_child?.(
+      new LabelCtor({
+        style_class: 'nasu-lyrics-loading',
+        text: view.lyricsLoadingLabel ?? translate('Querying lrclib…'),
+      }),
+    );
+    return { actor: pane, update: () => {} };
+  }
+
+  const syncedLines = view.lyricsLines ?? [];
+  const hasSynced = syncedLines.length > 0 || view.lyricsActiveLine !== null;
+
+  if (hasSynced) {
+    if (view.lyricsExpanded && syncedLines.length > 0) {
+      const listBox = new modules.St.BoxLayout({
+        style_class: 'nasu-lyrics-list',
+        orientation: vertical,
+        x_expand: true,
+        can_focus: false,
+      });
+      const activeIdx = resolveLyricsActiveIndex(view);
+      const lineLabels: GjsActorLike[] = [];
+      for (let idx = 0; idx < syncedLines.length; idx += 1) {
+        const line = syncedLines[idx];
+        const cls =
+          idx === activeIdx
+            ? 'nasu-lyrics-active'
+            : idx < activeIdx
+              ? 'nasu-lyrics-prev'
+              : 'nasu-lyrics-next';
+        const lbl = new LabelCtor({
+          style_class: cls,
+          text: clampText(line?.text ?? '', maxChars + 10),
+        });
+        listBox.add_child?.(lbl);
+        lineLabels.push(lbl);
+      }
+
+      if (ScrollViewCtor) {
+        const policyNever = modules.St.PolicyType?.NEVER ?? 2;
+        const policyAuto = modules.St.PolicyType?.AUTOMATIC ?? 1;
+        const scroller = new ScrollViewCtor({
+          style_class: 'nasu-lyrics-scroll',
+          x_expand: true,
+          y_expand: true,
+          hscrollbar_policy: policyNever,
+          vscrollbar_policy: policyAuto,
+          can_focus: false,
+        });
+        scroller.set_size(Math.max(180, maxChars * 7), 152);
+        setButtonChild(scroller, listBox);
+        pane.add_child?.(scroller);
+      } else {
+        pane.add_child?.(listBox);
+      }
+
+      return {
+        actor: pane,
+        update(nextView: MediaSurfaceSnapshot): void {
+          const nextIdx = resolveLyricsActiveIndex(nextView);
+          for (let idx = 0; idx < lineLabels.length; idx += 1) {
+            const lbl = lineLabels[idx];
+            if (!lbl) {
+              continue;
+            }
+            lbl.style_class =
+              idx === nextIdx
+                ? 'nasu-lyrics-active'
+                : idx < nextIdx
+                  ? 'nasu-lyrics-prev'
+                  : 'nasu-lyrics-next';
+          }
+        },
+      };
+    }
+
+    const prevLabel = new LabelCtor({
+      style_class: 'nasu-lyrics-prev',
+      text: '',
+    });
+    const activeLabel = new LabelCtor({
+      style_class: 'nasu-lyrics-active',
+      text: '',
+    });
+    const nextLabel = new LabelCtor({
+      style_class: 'nasu-lyrics-next',
+      text: '',
+    });
+    pane.add_child?.(prevLabel);
+    pane.add_child?.(activeLabel);
+    pane.add_child?.(nextLabel);
+
+    const syncThreeTier = (nextView: MediaSurfaceSnapshot): void => {
+      const nextLines = nextView.lyricsLines ?? [];
+      let prevText = nextView.lyricsPrevLine;
+      let activeText = nextView.lyricsActiveLine;
+      let nextText = nextView.lyricsNextLine;
+      if (nextLines.length > 0 && activeText === null) {
+        const idx = resolveLyricsActiveIndex(nextView);
+        prevText = idx > 0 ? (nextLines[idx - 1]?.text ?? null) : null;
+        activeText = nextLines[idx]?.text ?? null;
+        nextText = nextLines[idx + 1]?.text ?? null;
+      }
+
+      if (prevText && prevText.trim().length > 0) {
+        prevLabel.text = clampText(prevText, maxChars);
+        prevLabel.visible = true;
+      } else {
+        prevLabel.text = '';
+        prevLabel.visible = false;
+      }
+
+      activeLabel.text = clampText(activeText ?? nextView.lyricsEmptyLabel, maxChars);
+      activeLabel.visible = true;
+
+      if (nextText && nextText.trim().length > 0) {
+        nextLabel.text = clampText(nextText, maxChars);
+        nextLabel.visible = true;
+      } else {
+        nextLabel.text = '';
+        nextLabel.visible = false;
+      }
+    };
+
+    syncThreeTier(view);
+    return {
+      actor: pane,
+      update: syncThreeTier,
+    };
+  }
+
+  if (view.lyricsPlainText && view.lyricsPlainText.trim().length > 0) {
+    const plainLines = view.lyricsPlainText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const visibleLines = view.lyricsExpanded ? plainLines : plainLines.slice(0, 3);
+    for (let i = 0; i < visibleLines.length; i += 1) {
+      pane.add_child?.(
+        new LabelCtor({
+          style_class: i === 0 ? 'nasu-lyrics-active' : 'nasu-lyrics-next',
+          text: clampText(visibleLines[i] ?? '', maxChars),
+        }),
+      );
+    }
+    return { actor: pane, update: () => {} };
+  }
+
+  pane.add_child?.(
+    new LabelCtor({
+      style_class: 'nasu-lyrics-empty',
+      text: view.lyricsEmptyLabel,
+    }),
+  );
+
+  return { actor: pane, update: () => {} };
 }
 
 function populateMediaCard(
   env: NookWidgetRenderEnv,
   card: GjsActorLike,
   view: MediaSurfaceSnapshot,
-): void {
+): (nextView: MediaSurfaceSnapshot) => void {
   const { modules, translate, expanded } = env;
   const LabelCtor = modules.St.Label;
   const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
@@ -899,7 +1227,7 @@ function populateMediaCard(
     can_focus: false,
   });
 
-  // Top row: Square album cover (or monochrome vinyl) + track title/artist + compact FFT strip
+  // Top row: Square album cover (or monochrome vinyl) + track title + "L" lyrics toggle + artist + compact FFT
   const topRow = new modules.St.BoxLayout({
     style_class: 'nasu-media-top-row',
     orientation: horizontal,
@@ -918,40 +1246,117 @@ function populateMediaCard(
     can_focus: false,
   });
 
+  // Title row with compact "L" lyrics button right next to the Media title
+  const titleRow = new modules.St.BoxLayout({
+    style_class: 'nasu-media-title-row',
+    orientation: horizontal,
+    x_expand: true,
+    can_focus: false,
+    ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+  });
+
   if (LabelCtor) {
-    metaCol.add_child?.(
+    titleRow.add_child?.(
       new LabelCtor({
-        style_class: view.hasTrack ? 'nasu-media-title' : 'nasu-nook-widget-summary',
-        text: clampText(view.title, expanded ? (view.lyricsOpen ? 28 : 48) : 22),
+        style_class: view.hasTrack
+          ? expanded
+            ? 'nasu-media-title nasu-media-title--expanded'
+            : 'nasu-media-title'
+          : 'nasu-nook-widget-summary',
+        text: clampText(view.title, expanded ? (view.lyricsOpen ? 24 : 44) : 18),
+        x_expand: true,
       }),
     );
-    if (view.artist.trim().length > 0) {
-      metaCol.add_child?.(
-        new LabelCtor({
-          style_class: 'nasu-media-artist',
-          text: clampText(view.artist, expanded ? (view.lyricsOpen ? 28 : 48) : 22),
-        }),
-      );
-    }
+  }
+  titleRow.add_child?.(
+    createActionButton(env, {
+      styleClass: view.lyricsOpen
+        ? 'nasu-lyrics-toggle-btn nasu-lyrics-toggle-btn--active'
+        : 'nasu-lyrics-toggle-btn',
+      label: 'L',
+      accessibleName: translate('Lyrics'),
+      onClick: () => view.onToggleLyrics(),
+    }),
+  );
+  metaCol.add_child?.(titleRow);
+
+  if (LabelCtor && view.artist.trim().length > 0) {
+    metaCol.add_child?.(
+      new LabelCtor({
+        style_class: expanded
+          ? 'nasu-media-artist nasu-media-artist--expanded'
+          : 'nasu-media-artist',
+        text: clampText(view.artist, expanded ? (view.lyricsOpen ? 28 : 48) : 20),
+      }),
+    );
   }
 
-  if (!expanded && (isPlaying || view.fftBands.some((b) => b > 0.02))) {
-    metaCol.add_child?.(buildFftStrip(env, view.fftBands, 8, 16, isPlaying));
+  let fftHandle: FftStripHandle | null = null;
+  if (!expanded && (view.hasTrack || isPlaying || view.fftBands.some((b) => b > 0.02))) {
+    fftHandle = buildFftStrip(env, view.fftBands, 8, 16, isPlaying);
+    metaCol.add_child?.(fftHandle.actor);
   }
 
   topRow.add_child?.(metaCol);
   playerCol.add_child?.(topRow);
 
-  // Scrubber + time labels (interactive click & drag seek)
-  const scrubberWidth = expanded ? (view.lyricsOpen ? 280 : 540) : 228;
-  playerCol.add_child?.(
-    createInteractiveScrubber(env, view.progressRatio, {
-      widthPx: scrubberWidth,
-      onSeekRatio: view.onSeekRatio,
-      enabled: view.hasTrack,
-    }),
-  );
+  // Expanded MPRIS player switcher chips + quick Mixer / Output picker shortcut
+  if (expanded) {
+    const players = view.players ?? [];
+    if (players.length > 0 || view.onOpenMixer) {
+      const chipsRow = new modules.St.BoxLayout({
+        style_class: 'nasu-media-players-row',
+        orientation: horizontal,
+        x_expand: true,
+        can_focus: false,
+        ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+      });
+      for (const player of players.slice(0, 4)) {
+        const pid = player.playerId;
+        chipsRow.add_child?.(
+          createActionButton(env, {
+            styleClass: player.isSelected
+              ? 'nasu-player-chip nasu-player-chip--active'
+              : 'nasu-player-chip',
+            label: clampText(player.identity, 14),
+            accessibleName: player.identity,
+            onClick: () => {
+              if (players.length >= 2) {
+                view.onSelectPlayer?.(pid);
+              }
+            },
+          }),
+        );
+      }
+      if (view.onOpenMixer) {
+        const openMixer = view.onOpenMixer;
+        const spacer = new modules.St.BoxLayout({ x_expand: true, can_focus: false });
+        chipsRow.add_child?.(spacer);
+        chipsRow.add_child?.(
+          createActionButton(env, {
+            styleClass: 'nasu-chip-btn nasu-media-output-btn',
+            iconName: 'audio-speakers-symbolic',
+            label: translate('Audio Output'),
+            iconSize: 12,
+            onClick: () => openMixer(),
+          }),
+        );
+      }
+      playerCol.add_child?.(chipsRow);
+    }
+  }
 
+  // Scrubber + time labels (hover 4px -> 8px, click/drag seek, in-place progress update)
+  const scrubberWidth = expanded ? (view.lyricsOpen ? 280 : 540) : 220;
+  const scrubberHandle = createInteractiveScrubber(env, view.progressRatio, {
+    widthPx: scrubberWidth,
+    onSeekRatio: view.onSeekRatio,
+    enabled: view.hasTrack,
+  });
+  playerCol.add_child?.(scrubberHandle.actor);
+
+  let elapsedLabelActor: GjsActorLike | null = null;
+  let durationLabelActor: GjsActorLike | null = null;
   if (LabelCtor && (view.hasTrack || expanded)) {
     const timeRow = new modules.St.BoxLayout({
       style_class: 'nasu-meta-row',
@@ -959,27 +1364,26 @@ function populateMediaCard(
       x_expand: true,
       can_focus: false,
     });
-    timeRow.add_child?.(
-      new LabelCtor({
-        style_class: 'nasu-meta-caption',
-        text: view.elapsedLabel,
-        x_expand: true,
-      }),
-    );
-    timeRow.add_child?.(
-      new LabelCtor({
-        style_class: 'nasu-meta-caption',
-        text: view.durationLabel,
-      }),
-    );
+    elapsedLabelActor = new LabelCtor({
+      style_class: 'nasu-meta-caption',
+      text: view.elapsedLabel,
+      x_expand: true,
+    });
+    durationLabelActor = new LabelCtor({
+      style_class: 'nasu-meta-caption',
+      text: view.durationLabel,
+    });
+    timeRow.add_child?.(elapsedLabelActor);
+    timeRow.add_child?.(durationLabelActor);
     playerCol.add_child?.(timeRow);
   }
 
-  if (expanded && (isPlaying || view.fftBands.some((b) => b > 0.02))) {
-    playerCol.add_child?.(buildFftStrip(env, view.fftBands, 16, 24, isPlaying));
+  if (expanded) {
+    fftHandle = buildFftStrip(env, view.fftBands, 16, 24, isPlaying);
+    playerCol.add_child?.(fftHandle.actor);
   }
 
-  // Controls row: Prev | Play/Pause | Next | "L" Lyrics toggle
+  // Controls row: Prev | Play/Pause | Next
   const controls = new modules.St.BoxLayout({
     style_class: 'nasu-media-controls',
     orientation: horizontal,
@@ -1013,18 +1417,9 @@ function populateMediaCard(
       onClick: () => view.onControl('next'),
     }),
   );
-  controls.add_child?.(
-    createActionButton(env, {
-      styleClass: view.lyricsOpen
-        ? 'nasu-lyrics-toggle-btn nasu-lyrics-toggle-btn--active'
-        : 'nasu-lyrics-toggle-btn',
-      label: 'L',
-      accessibleName: translate('Lyrics'),
-      onClick: () => view.onToggleLyrics(),
-    }),
-  );
   playerCol.add_child?.(controls);
 
+  let lyricsHandle: LyricsColumnHandle | null = null;
   if (expanded && view.lyricsOpen) {
     const splitRow = new modules.St.BoxLayout({
       style_class: 'nasu-media-lyrics-split',
@@ -1038,27 +1433,45 @@ function populateMediaCard(
       style_class: 'nasu-nook-vdivider',
       can_focus: false,
     });
-    vdiv.set_size(1, 148);
+    vdiv.set_size(1, view.lyricsExpanded ? 196 : 148);
     splitRow.add_child?.(vdiv);
 
-    splitRow.add_child?.(buildLyricsColumn(env, view, 34));
+    lyricsHandle = buildLyricsColumn(env, view, 34);
+    splitRow.add_child?.(lyricsHandle.actor);
     card.add_child?.(splitRow);
   } else {
     card.add_child?.(playerCol);
     if (!expanded && view.lyricsOpen) {
-      card.add_child?.(buildLyricsColumn(env, view, 30));
+      lyricsHandle = buildLyricsColumn(env, view, 28);
+      card.add_child?.(lyricsHandle.actor);
     }
   }
+
+  return (nextView: MediaSurfaceSnapshot): void => {
+    scrubberHandle.updateRatio(nextView.progressRatio);
+    if (elapsedLabelActor) {
+      elapsedLabelActor.text = nextView.elapsedLabel;
+    }
+    if (durationLabelActor) {
+      durationLabelActor.text = nextView.durationLabel;
+    }
+    fftHandle?.update(nextView.fftBands, nextView.playbackStatus === 'playing');
+    lyricsHandle?.update(nextView);
+  };
 }
 
 function populateLyricsCard(
   env: NookWidgetRenderEnv,
   card: GjsActorLike,
   view: MediaSurfaceSnapshot,
-): void {
+): (nextView: MediaSurfaceSnapshot) => void {
   const { translate, expanded } = env;
   appendCardHeader(env, card, 'format-justify-left-symbolic', translate('Lyrics'));
-  card.add_child?.(buildLyricsColumn(env, view, expanded ? 72 : 34));
+  const lyricsHandle = buildLyricsColumn(env, view, expanded ? 72 : 34);
+  card.add_child?.(lyricsHandle.actor);
+  return (nextView: MediaSurfaceSnapshot): void => {
+    lyricsHandle.update(nextView);
+  };
 }
 
 function createVolumeMixerSlider(
@@ -1298,23 +1711,63 @@ function populateVolumeMixerCard(
   }
 }
 
+interface SparklineHandle {
+  readonly actor: GjsActorLike;
+  update(series: readonly number[]): void;
+}
+
+export function normalizeSparklineSeries(series: readonly number[]): readonly number[] {
+  const raw = series.length >= 2 ? series.map((v) => clampUnit(v)) : [0, ...series.map((v) => clampUnit(v)), 0];
+  let maxVal = 0;
+  let minNonZero = 1;
+  let nonZeroCount = 0;
+  for (const v of raw) {
+    if (v > maxVal) {
+      maxVal = v;
+    }
+    if (v > 0.0005) {
+      nonZeroCount += 1;
+      if (v < minNonZero) {
+        minNonZero = v;
+      }
+    }
+  }
+  if (nonZeroCount === 0 || maxVal <= 0.0005) {
+    return raw.map(() => 0.05);
+  }
+
+  // Auto-scale with a sensible minimum span so realistic CPU/RAM/GPU curves remain legible
+  const span = maxVal - minNonZero;
+  const domainMin = span < 0.14 && minNonZero > 0.18 ? Math.max(0, minNonZero - 0.12) : 0;
+  const domainMax = Math.min(1, Math.max(domainMin + 0.24, maxVal * 1.18));
+  const range = Math.max(0.1, domainMax - domainMin);
+
+  return raw.map((v) => {
+    if (v <= 0.0005 && domainMin > 0) {
+      return 0.05;
+    }
+    return clampUnit(0.06 + ((v - domainMin) / range) * 0.90);
+  });
+}
+
 function createPulseSparklineArea(
   env: NookWidgetRenderEnv,
-  series: readonly number[],
+  initialSeries: readonly number[],
   widthPx: number,
   heightPx: number,
   brightStroke: boolean,
-): GjsActorLike {
-  return createCairoDrawingArea(
+): SparklineHandle {
+  let activeSeries = initialSeries;
+  const area = createCairoDrawingArea(
     env,
     'nasu-pulse-sparkline',
     widthPx,
     heightPx,
     (cr, w, h) => {
-      const padTop = 3;
+      const padTop = 2.5;
       const padBottom = 2;
       const usableH = Math.max(4, h - padTop - padBottom);
-      const points = series.length >= 2 ? series : [0, ...series, 0];
+      const points = normalizeSparklineSeries(activeSeries);
       const count = points.length;
 
       const xAt = (idx: number): number => (idx / Math.max(1, count - 1)) * (w - 2) + 1;
@@ -1354,7 +1807,7 @@ function createPulseSparklineArea(
         brightStroke ? 0.96 : 0.83,
         brightStroke ? 0.96 : 0.84,
         brightStroke ? 0.97 : 0.86,
-        brightStroke ? 0.95 : 0.82,
+        brightStroke ? 0.95 : 0.84,
       );
       cr.setLineWidth(1.62);
       cr.moveTo(xAt(0), yAt(points[0] ?? 0));
@@ -1364,16 +1817,31 @@ function createPulseSparklineArea(
       cr.stroke();
     },
   );
+
+  return {
+    actor: area,
+    update(nextSeries: readonly number[]): void {
+      activeSeries = nextSeries;
+      area.queue_repaint?.();
+    },
+  };
+}
+
+interface PulseRingHandle {
+  readonly actor: GjsActorLike;
+  update(fraction: number, strokeColorRgba: readonly [number, number, number, number]): void;
 }
 
 function createPulseRingArea(
   env: NookWidgetRenderEnv,
-  fraction: number,
+  initialFraction: number,
   sizePx: number,
-  strokeColorRgba: readonly [number, number, number, number],
-): GjsActorLike {
-  const clamped = clampUnit(fraction);
-  return createCairoDrawingArea(
+  initialColorRgba: readonly [number, number, number, number],
+): PulseRingHandle {
+  let clamped = clampUnit(initialFraction);
+  let strokeColorRgba = initialColorRgba;
+
+  const area = createCairoDrawingArea(
     env,
     'nasu-pulse-ring-canvas',
     sizePx,
@@ -1404,19 +1872,18 @@ function createPulseRingArea(
       }
     },
   );
+
+  return {
+    actor: area,
+    update(nextFraction: number, nextColor: readonly [number, number, number, number]): void {
+      clamped = clampUnit(nextFraction);
+      strokeColorRgba = nextColor;
+      area.queue_repaint?.();
+    },
+  };
 }
 
-function populatePulseCard(
-  env: NookWidgetRenderEnv,
-  card: GjsActorLike,
-  view: PulseSurfaceSnapshot,
-): void {
-  const { modules, translate, expanded } = env;
-  const LabelCtor = modules.St.Label;
-  const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
-  const vertical = modules.Clutter?.Orientation?.VERTICAL ?? 1;
-  const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
-
+function formatPulseHeaderBadge(view: PulseSurfaceSnapshot): string {
   const badgeParts: string[] = [];
   if (view.temperatureC !== null) {
     badgeParts.push(`${Math.round(view.temperatureC)}°C`);
@@ -1426,14 +1893,81 @@ function populatePulseCard(
   } else if (badgeParts.length === 0 && view.powerWatts !== null && view.powerWatts > 0) {
     badgeParts.push(`${view.powerWatts.toFixed(1)}W`);
   }
+  return badgeParts.join(' · ');
+}
 
-  appendCardHeader(
+function resolvePulseRingColor(
+  id: 'cpu' | 'ram' | 'gpu',
+  fraction: number,
+): readonly [number, number, number, number] {
+  if (fraction >= 0.88) {
+    return [0.96, 0.62, 0.04, 0.96];
+  }
+  if (id === 'cpu') {
+    return [0.96, 0.96, 0.97, 0.95];
+  }
+  if (id === 'gpu') {
+    return [0.29, 0.87, 0.50, 0.92];
+  }
+  return [0.83, 0.84, 0.86, 0.88];
+}
+
+function buildCompactPulseListEntries(
+  translate: (msgid: string) => string,
+  view: PulseSurfaceSnapshot,
+): readonly { readonly id: string; readonly label: string; readonly valueLabel: string }[] {
+  const byId = new Map(view.listRows.map((row) => [row.id, row]));
+  const cpuVal = byId.get('cpu')?.valueLabel ?? `${clampPercent(view.cpuPercent)}%`;
+  const ramVal = byId.get('ram')?.valueLabel ?? `${clampPercent(view.ramPercent)}%`;
+  const gpuVal =
+    byId.get('gpu')?.valueLabel ??
+    (view.gpuPercent !== null ? `${clampPercent(view.gpuPercent)}%` : '—');
+  const diskVal = byId.get('disk')?.valueLabel ?? view.diskLabel ?? '—';
+  const batVal =
+    byId.get('battery')?.valueLabel ??
+    view.batteryLabel ??
+    (view.powerWatts !== null ? `${view.powerWatts.toFixed(1)} W` : '—');
+  const netRx = byId.get('net-rx')?.valueLabel;
+  const netTx = byId.get('net-tx')?.valueLabel;
+  const netVal = netRx && netTx ? `↓${netRx} ↑${netTx}` : view.networkLabel;
+
+  return [
+    { id: 'cpu', label: translate('CPU'), valueLabel: cpuVal },
+    { id: 'ram', label: translate('Memory'), valueLabel: ramVal },
+    { id: 'gpu', label: translate('GPU'), valueLabel: gpuVal },
+    { id: 'disk', label: translate('Disk'), valueLabel: diskVal },
+    { id: 'battery', label: translate('Battery'), valueLabel: batVal },
+    { id: 'network', label: translate('Network'), valueLabel: netVal },
+  ];
+}
+
+function populatePulseCard(
+  env: NookWidgetRenderEnv,
+  card: GjsActorLike,
+  view: PulseSurfaceSnapshot,
+): (nextView: PulseSurfaceSnapshot) => void {
+  const { modules, translate, expanded } = env;
+  const LabelCtor = modules.St.Label;
+  const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
+  const vertical = modules.Clutter?.Orientation?.VERTICAL ?? 1;
+  const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
+
+  const badgeLabel = appendCardHeader(
     env,
     card,
     'utilities-system-monitor-symbolic',
     translate('System Pulse'),
-    badgeParts.length > 0 ? badgeParts.join(' · ') : undefined,
+    formatPulseHeaderBadge(view),
   );
+
+  const syncHeaderBadge = (nextView: PulseSurfaceSnapshot): void => {
+    if (!badgeLabel) {
+      return;
+    }
+    const nextText = formatPulseHeaderBadge(nextView);
+    badgeLabel.text = nextText;
+    badgeLabel.visible = nextText.length > 0;
+  };
 
   if (view.viewMode === 'rings') {
     const ringsRow = new modules.St.BoxLayout({
@@ -1444,26 +1978,39 @@ function populatePulseCard(
       ...(alignCenter !== undefined ? { x_align: alignCenter, y_align: alignCenter } : {}),
     });
 
-    const ringItems =
-      view.rings.length > 0
-        ? view.rings
+    const resolveRings = (src: PulseSurfaceSnapshot): readonly PulseRingMetricSnapshot[] =>
+      src.rings.length > 0
+        ? src.rings
         : [
             {
-              id: 'cpu' as const,
+              id: 'cpu',
               label: translate('CPU'),
-              fraction: clampPercent(view.cpuPercent) / 100,
-              valueLabel: `${clampPercent(view.cpuPercent)}%`,
+              fraction: clampPercent(src.cpuPercent) / 100,
+              valueLabel: `${clampPercent(src.cpuPercent)}%`,
             },
             {
-              id: 'ram' as const,
+              id: 'ram',
               label: translate('Memory'),
-              fraction: clampPercent(view.ramPercent) / 100,
-              valueLabel: `${clampPercent(view.ramPercent)}%`,
+              fraction: clampPercent(src.ramPercent) / 100,
+              valueLabel: `${clampPercent(src.ramPercent)}%`,
+            },
+            {
+              id: 'gpu',
+              label: translate('GPU'),
+              fraction: src.gpuPercent !== null ? clampPercent(src.gpuPercent) / 100 : 0,
+              valueLabel: src.gpuPercent !== null ? `${clampPercent(src.gpuPercent)}%` : '—',
             },
           ];
 
-    const ringSize = ringItems.length >= 3 && !expanded ? 46 : 54;
-    for (const ring of ringItems.slice(0, 3)) {
+    const ringItems = resolveRings(view).slice(0, 3);
+    const ringSize = ringItems.length >= 3 && !expanded ? 44 : 54;
+    const ringBindings: {
+      readonly id: 'cpu' | 'ram' | 'gpu';
+      readonly canvas: PulseRingHandle;
+      readonly valueLabel: GjsActorLike | null;
+    }[] = [];
+
+    for (const ring of ringItems) {
       const col = new modules.St.BoxLayout({
         style_class: 'nasu-pulse-ring-item',
         orientation: vertical,
@@ -1471,22 +2018,20 @@ function populatePulseCard(
         can_focus: false,
         ...(alignCenter !== undefined ? { x_align: alignCenter } : {}),
       });
-      const color: readonly [number, number, number, number] =
-        ring.fraction >= 0.88
-          ? [0.96, 0.62, 0.04, 0.96]
-          : ring.id === 'cpu'
-            ? [0.96, 0.96, 0.97, 0.95]
-            : ring.id === 'gpu'
-              ? [0.29, 0.87, 0.50, 0.92]
-              : [0.83, 0.84, 0.86, 0.88];
-      col.add_child?.(createPulseRingArea(env, ring.fraction, ringSize, color));
+      const canvas = createPulseRingArea(
+        env,
+        ring.fraction,
+        ringSize,
+        resolvePulseRingColor(ring.id, ring.fraction),
+      );
+      col.add_child?.(canvas.actor);
+      let valLbl: GjsActorLike | null = null;
       if (LabelCtor) {
-        col.add_child?.(
-          new LabelCtor({
-            style_class: 'nasu-pulse-ring-value',
-            text: ring.valueLabel,
-          }),
-        );
+        valLbl = new LabelCtor({
+          style_class: 'nasu-pulse-ring-value',
+          text: ring.valueLabel,
+        });
+        col.add_child?.(valLbl);
         col.add_child?.(
           new LabelCtor({
             style_class: 'nasu-meta-caption',
@@ -1495,9 +2040,24 @@ function populatePulseCard(
         );
       }
       ringsRow.add_child?.(col);
+      ringBindings.push({ id: ring.id, canvas, valueLabel: valLbl });
     }
     card.add_child?.(ringsRow);
-    return;
+
+    return (nextView: PulseSurfaceSnapshot): void => {
+      syncHeaderBadge(nextView);
+      const nextRings = resolveRings(nextView);
+      for (const binding of ringBindings) {
+        const match = nextRings.find((r) => r.id === binding.id);
+        if (!match) {
+          continue;
+        }
+        binding.canvas.update(match.fraction, resolvePulseRingColor(match.id, match.fraction));
+        if (binding.valueLabel) {
+          binding.valueLabel.text = match.valueLabel;
+        }
+      }
+    };
   }
 
   if (view.viewMode === 'list') {
@@ -1507,15 +2067,15 @@ function populatePulseCard(
       x_expand: true,
       can_focus: false,
     });
-    const rows =
-      view.listRows.length > 0
-        ? view.listRows
-        : [
-            { id: 'cpu' as const, label: translate('CPU'), valueLabel: `${clampPercent(view.cpuPercent)}%` },
-            { id: 'ram' as const, label: translate('Memory'), valueLabel: view.ramLabel },
-          ];
-    const maxRows = expanded ? 6 : 4;
-    for (const rowItem of rows.slice(0, maxRows)) {
+    const resolveList = (src: PulseSurfaceSnapshot) =>
+      expanded && src.listRows.length > 0
+        ? src.listRows.slice(0, 7)
+        : buildCompactPulseListEntries(translate, src);
+
+    const initialRows = resolveList(view);
+    const rowValueLabels = new Map<string, GjsActorLike>();
+
+    for (const rowItem of initialRows) {
       const row = new modules.St.BoxLayout({
         style_class: 'nasu-pulse-list-row',
         orientation: horizontal,
@@ -1530,116 +2090,232 @@ function populatePulseCard(
             x_expand: true,
           }),
         );
-        row.add_child?.(
-          new LabelCtor({
-            style_class: 'nasu-item-value',
-            text: rowItem.valueLabel,
-          }),
-        );
+        const valLbl = new LabelCtor({
+          style_class: 'nasu-item-value',
+          text: rowItem.valueLabel,
+        });
+        row.add_child?.(valLbl);
+        rowValueLabels.set(rowItem.id, valLbl);
       }
       listBox.add_child?.(row);
     }
     card.add_child?.(listBox);
-    return;
+
+    return (nextView: PulseSurfaceSnapshot): void => {
+      syncHeaderBadge(nextView);
+      for (const nextRow of resolveList(nextView)) {
+        const lbl = rowValueLabels.get(nextRow.id);
+        if (lbl) {
+          lbl.text = nextRow.valueLabel;
+        }
+      }
+    };
   }
 
-  // Default 'cards' mode: 40-sample Cairo sparklines for CPU + RAM (and GPU when present)
-  const sparkWidth = expanded ? 480 : 172;
-  const sparkHeight = expanded ? 34 : 24;
-  const cpuCard = view.cards.find((c) => c.id === 'cpu');
-  const ramCard = view.cards.find((c) => c.id === 'ram');
-  const gpuCard = view.cards.find((c) => c.id === 'gpu');
+  // Default 'cards' mode: 40-sample Cairo sparklines + large % for CPU, RAM, and GPU (always visible)
+  const sparkWidth = expanded ? 520 : 172;
+  const sparkHeight = expanded ? 30 : 18;
 
-  const sparkMetrics: readonly {
-    readonly label: string;
-    readonly value: string;
-    readonly series: readonly number[];
-    readonly bright: boolean;
-  }[] = [
-    {
-      label: translate('CPU'),
-      value: cpuCard?.valueLabel ?? `${clampPercent(view.cpuPercent)}%`,
-      series: cpuCard?.series ?? [clampPercent(view.cpuPercent) / 100],
-      bright: true,
-    },
-    {
-      label: translate('Memory'),
-      value: ramCard?.valueLabel ?? view.ramLabel,
-      series: ramCard?.series ?? [clampPercent(view.ramPercent) / 100],
-      bright: false,
-    },
-    ...(expanded && gpuCard
-      ? [
-          {
-            label: translate('GPU'),
-            value: gpuCard.valueLabel,
-            series: gpuCard.series,
-            bright: false,
-          },
-        ]
-      : []),
-  ];
+  const extractCardMetrics = (src: PulseSurfaceSnapshot) => {
+    const cpuCard = src.cards.find((c) => c.id === 'cpu');
+    const ramCard = src.cards.find((c) => c.id === 'ram');
+    const gpuCard = src.cards.find((c) => c.id === 'gpu');
+    return [
+      {
+        id: 'cpu' as const,
+        label: translate('CPU'),
+        value: `${clampPercent(src.cpuPercent)}%`,
+        subCaption: src.temperatureC !== null ? `${Math.round(src.temperatureC)}°C` : '',
+        series: cpuCard?.series ?? [clampPercent(src.cpuPercent) / 100],
+        bright: true,
+      },
+      {
+        id: 'ram' as const,
+        label: translate('Memory'),
+        value: `${clampPercent(src.ramPercent)}%`,
+        subCaption: expanded ? (ramCard?.valueLabel ?? src.ramLabel) : '',
+        series: ramCard?.series ?? [clampPercent(src.ramPercent) / 100],
+        bright: false,
+      },
+      {
+        id: 'gpu' as const,
+        label: translate('GPU'),
+        value: src.gpuPercent !== null ? `${clampPercent(src.gpuPercent)}%` : '—',
+        subCaption: '',
+        series: gpuCard?.series ?? (src.gpuPercent !== null ? [clampPercent(src.gpuPercent) / 100] : [0]),
+        bright: false,
+      },
+    ];
+  };
 
-  for (const metric of sparkMetrics) {
+  const bindings: {
+    readonly id: 'cpu' | 'ram' | 'gpu';
+    readonly valueLabel: GjsActorLike | null;
+    readonly subLabel: GjsActorLike | null;
+    readonly spark: SparklineHandle;
+  }[] = [];
+
+  for (const metric of extractCardMetrics(view)) {
+    const metricBox = new modules.St.BoxLayout({
+      style_class: expanded
+        ? 'nasu-pulse-metric-card nasu-pulse-metric-card--expanded'
+        : 'nasu-pulse-metric-card',
+      orientation: vertical,
+      x_expand: true,
+      can_focus: false,
+    });
+    let valueLabel: GjsActorLike | null = null;
+    let subLabel: GjsActorLike | null = null;
     if (LabelCtor) {
       const row = new modules.St.BoxLayout({
-        style_class: 'nasu-item-row',
+        style_class: 'nasu-pulse-metric-head',
         orientation: horizontal,
         x_expand: true,
         can_focus: false,
+        ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
       });
       row.add_child?.(
-        new LabelCtor({ style_class: 'nasu-item-title', text: metric.label, x_expand: true }),
+        new LabelCtor({
+          style_class: 'nasu-pulse-metric-label',
+          text: metric.label,
+          x_expand: true,
+        }),
       );
-      row.add_child?.(new LabelCtor({ style_class: 'nasu-item-value', text: metric.value }));
-      card.add_child?.(row);
+      subLabel = new LabelCtor({
+        style_class: 'nasu-meta-caption',
+        text: metric.subCaption,
+      });
+      subLabel.visible = metric.subCaption.length > 0;
+      row.add_child?.(subLabel);
+      valueLabel = new LabelCtor({
+        style_class: expanded
+          ? 'nasu-pulse-metric-value nasu-pulse-metric-value--large'
+          : 'nasu-pulse-metric-value',
+        text: metric.value,
+      });
+      row.add_child?.(valueLabel);
+      metricBox.add_child?.(row);
     }
-    card.add_child?.(
-      createPulseSparklineArea(env, metric.series, sparkWidth, sparkHeight, metric.bright),
+    const spark = createPulseSparklineArea(
+      env,
+      metric.series,
+      sparkWidth,
+      sparkHeight,
+      metric.bright,
     );
+    metricBox.add_child?.(spark.actor);
+    card.add_child?.(metricBox);
+    bindings.push({ id: metric.id, valueLabel, subLabel, spark });
   }
+
+  return (nextView: PulseSurfaceSnapshot): void => {
+    syncHeaderBadge(nextView);
+    const nextMetrics = extractCardMetrics(nextView);
+    for (const binding of bindings) {
+      const match = nextMetrics.find((m) => m.id === binding.id);
+      if (!match) {
+        continue;
+      }
+      if (binding.valueLabel) {
+        binding.valueLabel.text = match.value;
+      }
+      if (binding.subLabel) {
+        binding.subLabel.text = match.subCaption;
+        binding.subLabel.visible = match.subCaption.length > 0;
+      }
+      binding.spark.update(match.series);
+    }
+  };
 }
+
+interface TimerRulerHandle {
+  readonly actor: GjsActorLike;
+  update(selectedMinutes: number, isRest: boolean): void;
+}
+
+const TIMER_RULER_MILESTONES_EXPANDED = new Set([5, 10, 15, 20, 25, 30, 45, 60]);
+const TIMER_RULER_MILESTONES_COMPACT = new Set([5, 15, 30, 45, 60]);
 
 function createTimerRulerActor(
   env: NookWidgetRenderEnv,
   view: TimerSurfaceSnapshot,
   widthPx: number,
   heightPx: number,
-): GjsActorLike {
+  initialIsRest: boolean,
+): TimerRulerHandle {
   const { modules, signals } = env;
   const safeW = Math.max(80, Math.round(widthPx));
-  const safeH = Math.max(16, Math.round(heightPx));
-  const selectedMin = Math.max(1, Math.min(TIMER_RULER_MAX_MINUTES, Math.round(view.quickMinutes)));
+  const safeH = Math.max(24, Math.round(heightPx));
+  let selectedMin = Math.max(1, Math.min(TIMER_RULER_MAX_MINUTES, Math.round(view.quickMinutes)));
+  let isRest = initialIsRest;
 
   const ruler = createCairoDrawingArea(
     env,
-    'nasu-timer-ruler',
+    isRest ? 'nasu-timer-ruler nasu-timer-ruler--rest' : 'nasu-timer-ruler nasu-timer-ruler--focus',
     safeW,
     safeH,
     (cr, w, h) => {
-      const padX = 6;
+      const padX = 10;
       const usableW = Math.max(10, w - padX * 2);
       const tickCount = TIMER_RULER_MAX_MINUTES;
+      const labelBandH = w >= 260 ? 14 : 11;
+      const tickZoneH = Math.max(10, h - labelBandH - 2);
+      const milestones =
+        w >= 260 ? TIMER_RULER_MILESTONES_EXPANDED : TIMER_RULER_MILESTONES_COMPACT;
 
+      // Draw minute numerals clearly along the upper ruler band
+      cr.selectFontFace?.('Sans', 0, 1);
+      cr.setFontSize?.(w >= 260 ? 9.5 : 8.2);
+      for (let m = 1; m <= tickCount; m += 1) {
+        if (!milestones.has(m)) {
+          continue;
+        }
+        const x = padX + ((m - 1) / (tickCount - 1)) * usableW;
+        const label = String(m);
+        const nearSelected = Math.abs(m - selectedMin) <= 1;
+        if (nearSelected) {
+          if (isRest) {
+            cr.setSourceRGBA(0.29, 0.87, 0.50, 0.98);
+          } else {
+            cr.setSourceRGBA(0.96, 0.62, 0.04, 0.98);
+          }
+        } else {
+          cr.setSourceRGBA(0.94, 0.95, 0.97, 0.62);
+        }
+        const measuredW = cr.textExtents?.(label)?.width ?? label.length * (w >= 260 ? 5.6 : 4.8);
+        const textX = Math.max(2, Math.min(w - measuredW - 2, x - measuredW / 2));
+        cr.moveTo(textX, labelBandH - 2);
+        cr.showText?.(label);
+      }
+
+      // Draw 1..60 ticks with highlighted Focus (#f59e0b) or Rest (#4ade80) selected marker
       for (let m = 1; m <= tickCount; m += 1) {
         const x = padX + ((m - 1) / (tickCount - 1)) * usableW;
         const isSelected = m === selectedMin;
         const isMajor = m === 1 || m % 5 === 0;
-        const tickH = isSelected ? h - 2 : isMajor ? h * 0.62 : h * 0.34;
-        const yTop = h - tickH;
+        const tickH = isSelected
+          ? tickZoneH
+          : isMajor
+            ? tickZoneH * 0.68
+            : tickZoneH * 0.36;
+        const yTop = h - 1 - tickH;
 
         if (isSelected) {
-          cr.setSourceRGBA(0.96, 0.62, 0.04, 1);
+          if (isRest) {
+            cr.setSourceRGBA(0.29, 0.87, 0.50, 1);
+          } else {
+            cr.setSourceRGBA(0.96, 0.62, 0.04, 1);
+          }
           cr.setLineWidth(2.4);
         } else if (isMajor) {
-          cr.setSourceRGBA(1, 1, 1, 0.42);
+          cr.setSourceRGBA(1, 1, 1, 0.44);
           cr.setLineWidth(1.3);
         } else {
           cr.setSourceRGBA(1, 1, 1, 0.16);
           cr.setLineWidth(1.0);
         }
         cr.moveTo(x, yTop);
-        cr.lineTo(x, h);
+        cr.lineTo(x, h - 1);
         cr.stroke();
       }
     },
@@ -1648,18 +2324,43 @@ function createTimerRulerActor(
 
   const stop = modules.Clutter?.EVENT_STOP ?? true;
   const propagate = modules.Clutter?.EVENT_PROPAGATE ?? false;
+  let dragging = false;
 
-  connectSignal(ruler, signals, 'button-press-event', (_actor, rawEvent) => {
+  const applyPointerMinute = (rawEvent: unknown): boolean => {
     const ratio = computePointerRatioX(ruler, rawEvent, safeW);
     if (ratio === null) {
-      return propagate;
+      return false;
     }
     const nextMin = Math.max(
       1,
       Math.min(TIMER_RULER_MAX_MINUTES, Math.round(1 + ratio * (TIMER_RULER_MAX_MINUTES - 1))),
     );
+    selectedMin = nextMin;
+    ruler.queue_repaint?.();
     view.onSetQuickMinutes(nextMin);
-    return stop;
+    return true;
+  };
+
+  connectSignal(ruler, signals, 'button-press-event', (_actor, rawEvent) => {
+    dragging = true;
+    return applyPointerMinute(rawEvent) ? stop : propagate;
+  });
+
+  connectSignal(ruler, signals, 'motion-event', (_actor, rawEvent) => {
+    if (!dragging) {
+      return propagate;
+    }
+    return applyPointerMinute(rawEvent) ? stop : propagate;
+  });
+
+  connectSignal(ruler, signals, 'button-release-event', () => {
+    dragging = false;
+    return propagate;
+  });
+
+  connectSignal(ruler, signals, 'leave-event', () => {
+    dragging = false;
+    return propagate;
   });
 
   connectSignal(ruler, signals, 'scroll-event', (_actor, rawEvent) => {
@@ -1671,24 +2372,61 @@ function createTimerRulerActor(
     return stop;
   });
 
-  return ruler;
+  return {
+    actor: ruler,
+    update(nextMin: number, nextIsRest: boolean): void {
+      selectedMin = Math.max(1, Math.min(TIMER_RULER_MAX_MINUTES, Math.round(nextMin)));
+      isRest = nextIsRest;
+      ruler.style_class = isRest
+        ? 'nasu-timer-ruler nasu-timer-ruler--rest'
+        : 'nasu-timer-ruler nasu-timer-ruler--focus';
+      ruler.queue_repaint?.();
+    },
+  };
+}
+
+function resolveCompactTimerBadge(
+  translate: (msgid: string) => string,
+  view: TimerSurfaceSnapshot,
+): string {
+  if (view.status === 'completed') {
+    return view.doneLabel ?? translate('Timer Done');
+  }
+  if (view.mode === 'quick-timer') {
+    return translate('Quick');
+  }
+  return view.phase === 'short-break' || view.phase === 'long-break'
+    ? translate('Rest')
+    : translate('Focus');
 }
 
 function populateTimerCard(
   env: NookWidgetRenderEnv,
   card: GjsActorLike,
   view: TimerSurfaceSnapshot,
-): void {
+): (nextView: TimerSurfaceSnapshot) => void {
   const { modules, translate, expanded } = env;
   const LabelCtor = modules.St.Label;
   const horizontal = modules.Clutter?.Orientation?.HORIZONTAL ?? 0;
+  const alignCenter = modules.Clutter?.ActorAlign?.CENTER;
+
+  const isDone = view.status === 'completed';
+  const isRest =
+    view.mode === 'pomodoro' && (view.phase === 'short-break' || view.phase === 'long-break');
+  const toneSuffix = isDone ? 'done' : isRest ? 'rest' : 'focus';
+  const headerBadgeText = expanded
+    ? isDone
+      ? (view.doneLabel ?? translate('Timer Done'))
+      : view.phaseLabel
+    : resolveCompactTimerBadge(translate, view);
 
   appendCardHeader(
     env,
     card,
     'alarm-symbolic',
     expanded ? translate('Timer & Pomodoro') : translate('Timer'),
-    view.phaseLabel,
+    headerBadgeText,
+    `nasu-card-badge--${toneSuffix}`,
   );
 
   if (expanded) {
@@ -1700,7 +2438,9 @@ function populateTimerCard(
     modeRow.add_child?.(
       createActionButton(env, {
         styleClass:
-          view.mode === 'quick-timer' ? 'nasu-chip-btn nasu-chip-btn--active' : 'nasu-chip-btn',
+          view.mode === 'quick-timer'
+            ? 'nasu-chip-btn nasu-chip-btn--active nasu-chip-btn--focus'
+            : 'nasu-chip-btn',
         label: translate('Quick Timer'),
         onClick: () => view.onSetMode('quick-timer'),
       }),
@@ -1708,7 +2448,11 @@ function populateTimerCard(
     modeRow.add_child?.(
       createActionButton(env, {
         styleClass:
-          view.mode === 'pomodoro' ? 'nasu-chip-btn nasu-chip-btn--active' : 'nasu-chip-btn',
+          view.mode === 'pomodoro'
+            ? isRest
+              ? 'nasu-chip-btn nasu-chip-btn--active nasu-chip-btn--rest'
+              : 'nasu-chip-btn nasu-chip-btn--active nasu-chip-btn--focus'
+            : 'nasu-chip-btn',
         label: translate('Pomodoro'),
         onClick: () => view.onSetMode('pomodoro'),
       }),
@@ -1716,65 +2460,152 @@ function populateTimerCard(
     card.add_child?.(modeRow);
   }
 
+  let readoutLabel: GjsActorLike | null = null;
   if (LabelCtor) {
-    card.add_child?.(
-      new LabelCtor({
-        style_class: expanded
-          ? 'nasu-timer-readout nasu-timer-readout--large'
-          : 'nasu-timer-readout',
-        text: view.formattedTime,
-      }),
-    );
+    const readoutRow = new modules.St.BoxLayout({
+      style_class: 'nasu-timer-readout-row',
+      orientation: horizontal,
+      x_expand: true,
+      can_focus: false,
+      ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
+    });
+    readoutLabel = new LabelCtor({
+      style_class: expanded
+        ? `nasu-timer-readout nasu-timer-readout--large nasu-timer-readout--${toneSuffix}`
+        : `nasu-timer-readout nasu-timer-readout--${toneSuffix}`,
+      text: view.formattedTime,
+    });
+    readoutRow.add_child?.(readoutLabel);
+    if (isDone) {
+      readoutRow.add_child?.(
+        new LabelCtor({
+          style_class: 'nasu-timer-done-banner',
+          text: view.doneLabel ?? translate('Timer Done'),
+        }),
+      );
+    }
+    card.add_child?.(readoutRow);
   }
 
-  // Interactive TimerRuler (1-60 minutes with amber selected tick)
-  card.add_child?.(
-    createTimerRulerActor(env, view, expanded ? 540 : 154, expanded ? 28 : 18),
+  // Slim live countdown progress bar (Focus #f59e0b vs Rest #4ade80)
+  const progressBarWidth = expanded ? 540 : 156;
+  const progressTrack = new modules.St.BoxLayout({
+    style_class: 'nasu-timer-progress-track',
+    x_expand: true,
+    can_focus: false,
+  });
+  progressTrack.set_size(progressBarWidth, 3);
+  const progressFill = new modules.St.BoxLayout({
+    style_class: `nasu-timer-progress-fill nasu-timer-progress-fill--${toneSuffix}`,
+    can_focus: false,
+  });
+  const syncProgressBar = (ratio: number): void => {
+    const fillW = Math.round(progressBarWidth * clampUnit(ratio));
+    progressFill.visible = fillW >= 1;
+    progressFill.set_size(Math.max(2, fillW), 3);
+  };
+  syncProgressBar(view.progressRatio);
+  progressTrack.add_child?.(progressFill);
+  card.add_child?.(progressTrack);
+
+  // Interactive numbered TimerRuler (1-60 minutes with Focus amber / Rest green marker)
+  const rulerHandle = createTimerRulerActor(
+    env,
+    view,
+    expanded ? 540 : 156,
+    expanded ? 40 : 28,
+    isRest,
   );
+  card.add_child?.(rulerHandle.actor);
 
   const actionsRow = new modules.St.BoxLayout({
     style_class: 'nasu-pill-group',
     orientation: horizontal,
     can_focus: false,
   });
-  if (view.canPause) {
+  const primaryToneClass = isRest ? 'nasu-chip-btn--rest' : 'nasu-chip-btn--focus';
+  if (isDone) {
     actionsRow.add_child?.(
       createActionButton(env, {
-        styleClass: 'nasu-chip-btn nasu-chip-btn--primary',
-        iconName: 'media-playback-pause-symbolic',
-        label: translate('Pause'),
-        onClick: () => view.onPause(),
+        styleClass: `nasu-chip-btn nasu-chip-btn--primary ${primaryToneClass}`,
+        iconName: 'view-refresh-symbolic',
+        label: translate('Reset'),
+        accessibleName: translate('Reset'),
+        onClick: () => view.onReset(),
       }),
     );
-  } else if (view.canResume) {
     actionsRow.add_child?.(
       createActionButton(env, {
-        styleClass: 'nasu-chip-btn nasu-chip-btn--primary',
+        styleClass: 'nasu-chip-btn',
         iconName: 'media-playback-start-symbolic',
-        label: translate('Resume'),
-        onClick: () => view.onResume(),
-      }),
-    );
-  } else {
-    actionsRow.add_child?.(
-      createActionButton(env, {
-        styleClass: 'nasu-chip-btn nasu-chip-btn--primary',
-        iconName: 'media-playback-start-symbolic',
-        label: translate('Start'),
+        ...(expanded ? { label: translate('Start') } : {}),
+        accessibleName: translate('Start'),
         onClick: () => view.onStart(),
       }),
     );
+  } else {
+    if (view.canPause) {
+      actionsRow.add_child?.(
+        createActionButton(env, {
+          styleClass: `nasu-chip-btn nasu-chip-btn--primary ${primaryToneClass}`,
+          iconName: 'media-playback-pause-symbolic',
+          label: translate('Pause'),
+          onClick: () => view.onPause(),
+        }),
+      );
+    } else if (view.canResume) {
+      actionsRow.add_child?.(
+        createActionButton(env, {
+          styleClass: `nasu-chip-btn nasu-chip-btn--primary ${primaryToneClass}`,
+          iconName: 'media-playback-start-symbolic',
+          label: translate('Resume'),
+          onClick: () => view.onResume(),
+        }),
+      );
+    } else {
+      actionsRow.add_child?.(
+        createActionButton(env, {
+          styleClass: `nasu-chip-btn nasu-chip-btn--primary ${primaryToneClass}`,
+          iconName: 'media-playback-start-symbolic',
+          label: translate('Start'),
+          onClick: () => view.onStart(),
+        }),
+      );
+    }
+    actionsRow.add_child?.(
+      createActionButton(env, {
+        styleClass: 'nasu-chip-btn',
+        iconName: 'view-refresh-symbolic',
+        ...(expanded ? { label: translate('Reset') } : {}),
+        accessibleName: translate('Reset'),
+        onClick: () => view.onReset(),
+      }),
+    );
+    if (expanded && view.canSkipPhase && view.onSkipPhase) {
+      const skip = view.onSkipPhase;
+      actionsRow.add_child?.(
+        createActionButton(env, {
+          styleClass: 'nasu-chip-btn',
+          iconName: 'media-skip-forward-symbolic',
+          label: translate('Skip'),
+          accessibleName: translate('Skip'),
+          onClick: () => skip(),
+        }),
+      );
+    }
   }
-  actionsRow.add_child?.(
-    createActionButton(env, {
-      styleClass: 'nasu-chip-btn',
-      iconName: 'view-refresh-symbolic',
-      ...(expanded ? { label: translate('Reset') } : {}),
-      accessibleName: translate('Reset'),
-      onClick: () => view.onReset(),
-    }),
-  );
   card.add_child?.(actionsRow);
+
+  return (nextView: TimerSurfaceSnapshot): void => {
+    if (readoutLabel) {
+      readoutLabel.text = nextView.formattedTime;
+    }
+    syncProgressBar(nextView.progressRatio);
+    const nextIsRest =
+      nextView.mode === 'pomodoro' &&
+      (nextView.phase === 'short-break' || nextView.phase === 'long-break');
+    rulerHandle.update(nextView.quickMinutes, nextIsRest);
+  };
 }
 
 function populateBluetoothCard(
@@ -2049,12 +2880,12 @@ function populateFileTrayCard(
   }
 }
 
-export function buildInteractiveWidgetCard(
+export function createInteractiveWidgetCard(
   env: NookWidgetRenderEnv,
   provider: NookWidgetSurfaceProvider,
   widgetId: string,
   cardClasses: readonly string[],
-): GjsActorLike | null {
+): InteractiveWidgetCardHandle | null {
   const vertical = env.modules.Clutter?.Orientation?.VERTICAL ?? 1;
   const card = new env.modules.St.BoxLayout({
     style_class: cardClasses.join(' '),
@@ -2069,16 +2900,34 @@ export function buildInteractiveWidgetCard(
       if (!view) {
         return null;
       }
-      populateMediaCard(env, card, view);
-      return card;
+      const updateMedia = populateMediaCard(env, card, view);
+      return {
+        widgetId,
+        actor: card,
+        update(nextProvider: NookWidgetSurfaceProvider): void {
+          const next = nextProvider.getMediaView();
+          if (next) {
+            updateMedia(next);
+          }
+        },
+      };
     }
     case 'lyrics': {
       const view = provider.getMediaView();
       if (!view) {
         return null;
       }
-      populateLyricsCard(env, card, view);
-      return card;
+      const updateLyrics = populateLyricsCard(env, card, view);
+      return {
+        widgetId,
+        actor: card,
+        update(nextProvider: NookWidgetSurfaceProvider): void {
+          const next = nextProvider.getMediaView();
+          if (next) {
+            updateLyrics(next);
+          }
+        },
+      };
     }
     case 'volume-mixer': {
       const view = provider.getVolumeMixerView();
@@ -2086,23 +2935,41 @@ export function buildInteractiveWidgetCard(
         return null;
       }
       populateVolumeMixerCard(env, card, view);
-      return card;
+      return { widgetId, actor: card, update: () => {} };
     }
     case 'pulse': {
       const view = provider.getPulseView();
       if (!view) {
         return null;
       }
-      populatePulseCard(env, card, view);
-      return card;
+      const updatePulse = populatePulseCard(env, card, view);
+      return {
+        widgetId,
+        actor: card,
+        update(nextProvider: NookWidgetSurfaceProvider): void {
+          const next = nextProvider.getPulseView();
+          if (next) {
+            updatePulse(next);
+          }
+        },
+      };
     }
     case 'timer': {
       const view = provider.getTimerView();
       if (!view) {
         return null;
       }
-      populateTimerCard(env, card, view);
-      return card;
+      const updateTimer = populateTimerCard(env, card, view);
+      return {
+        widgetId,
+        actor: card,
+        update(nextProvider: NookWidgetSurfaceProvider): void {
+          const next = nextProvider.getTimerView();
+          if (next) {
+            updateTimer(next);
+          }
+        },
+      };
     }
     case 'bluetooth': {
       const view = provider.getBluetoothView();
@@ -2110,7 +2977,7 @@ export function buildInteractiveWidgetCard(
         return null;
       }
       populateBluetoothCard(env, card, view);
-      return card;
+      return { widgetId, actor: card, update: () => {} };
     }
     case 'downloads': {
       const view = provider.getFileTrayView();
@@ -2118,11 +2985,20 @@ export function buildInteractiveWidgetCard(
         return null;
       }
       populateFileTrayCard(env, card, view);
-      return card;
+      return { widgetId, actor: card, update: () => {} };
     }
     default:
       return null;
   }
+}
+
+export function buildInteractiveWidgetCard(
+  env: NookWidgetRenderEnv,
+  provider: NookWidgetSurfaceProvider,
+  widgetId: string,
+  cardClasses: readonly string[],
+): GjsActorLike | null {
+  return createInteractiveWidgetCard(env, provider, widgetId, cardClasses)?.actor ?? null;
 }
 
 export function getDedicatedTabWidgetIds(mode: OpenNookMode): readonly string[] {

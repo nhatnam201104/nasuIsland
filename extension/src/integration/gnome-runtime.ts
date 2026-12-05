@@ -8,6 +8,7 @@ import {
   type GjsClutterActorAlignLike,
   type GjsClutterAnimationModeLike,
   type GjsClutterOrientationLike,
+  type GjsGioLike,
   type GjsGrapheneLike,
   type GjsLayoutManagerLike,
   type GjsPangoLike,
@@ -163,7 +164,7 @@ export interface GnomeRuntimeModules extends GjsShellRuntimeModules {
   readonly Shell?: GnomeShellLike;
   readonly Graphene?: GjsGrapheneLike;
   readonly Pango?: GjsPangoLike;
-  readonly Gio?: unknown;
+  readonly Gio?: GjsGioLike;
   readonly inputSourceManager?: GnomeInputSourceManagerLike;
   readonly global?: GnomeGlobalLike;
 }
@@ -404,7 +405,7 @@ export async function loadGnomeRuntimeModules(): Promise<GnomeRuntimeModules | n
           .then((mod) => (mod as { default?: GjsPangoLike }).default)
           .catch(() => undefined),
         import(gioSpecifier)
-          .then((mod) => (mod as { default?: unknown }).default)
+          .then((mod) => (mod as { default?: GjsGioLike }).default)
           .catch(() => undefined),
         import(inputSourceSpecifier)
           .then(

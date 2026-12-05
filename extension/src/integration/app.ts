@@ -1,3 +1,4 @@
+import type { BatteryState } from '../../../protocol/ts/index.js';
 import {
   DEFAULT_SETTINGS_SNAPSHOT,
   SimpleIslandStateBus,
@@ -25,6 +26,7 @@ import {
   computeRamPercent,
   createTimerPomodoroWidgetPlugin,
   FILE_TRAY_WIDGET_ID,
+  formatBytesPerSecond,
   LYRICS_WIDGET_ID,
   MEDIA_WIDGET_ID,
   registerCoreWidgets,
@@ -49,6 +51,12 @@ import {
   type GSettingsLike,
 } from './gsettings-bridge.js';
 
+export interface PulseDiskUsage {
+  readonly usedGb: number;
+  readonly totalGb: number;
+  readonly percent: number;
+}
+
 export interface IntegratedNasuIslandAppOptions {
   readonly scope?: LifecycleScope;
   readonly timerDriver?: TimerDriver;
@@ -67,6 +75,7 @@ export interface IntegratedNasuIslandAppOptions {
   readonly openPreferences?: () => void;
   readonly downloadsDirPath?: string | null;
   readonly readCpuTemperatureC?: () => number | null;
+  readonly readDiskUsage?: () => PulseDiskUsage | null;
   readonly now?: () => number;
   readonly autoConnectIpc?: boolean;
   readonly widgets?: CoreWidgetsOptions;
@@ -197,6 +206,17 @@ export function createIntegratedNasuIslandApp(
   let started = false;
   let disposed = false;
   let lyricsOpen = false;
+  let lyricsExpanded = false;
+  let latestBatteryState: BatteryState | null = null;
+
+  appScope.track(
+    ipc.onEvent('battery.state', (battery) => {
+      latestBatteryState = battery;
+      if (!disposed && coordinatorRef?.nook.isOpen()) {
+        coordinatorRef.requestRender();
+      }
+    }),
+  );
 
   const forwardTimerActivity = (event: TimerLiveActivityEvent): void => {
     options.widgets?.timer?.onActivityChange?.(event);
@@ -542,17 +562,19 @@ export function createIntegratedNasuIslandApp(
       }
       const vm = sourceHandle.getViewModel();
       const lyricsVm =
-        vm.lyrics.lines.length > 0 || vm.lyrics.plainText
+        vm.lyrics.lines.length > 0 || vm.lyrics.plainText || vm.lyrics.loading
           ? vm.lyrics
           : lyricsHandle
             ? lyricsHandle.getViewModel().lyrics
             : vm.lyrics;
+      const effectiveIndex =
+        lyricsVm.lines.length > 0 ? Math.max(0, lyricsVm.activeIndex) : -1;
       const prevLine =
-        lyricsVm.activeIndex > 0 ? (lyricsVm.lines[lyricsVm.activeIndex - 1]?.text ?? null) : null;
+        effectiveIndex > 0 ? (lyricsVm.lines[effectiveIndex - 1]?.text ?? null) : null;
       const activeLine =
-        lyricsVm.activeIndex >= 0 ? (lyricsVm.lines[lyricsVm.activeIndex]?.text ?? null) : null;
+        effectiveIndex >= 0 ? (lyricsVm.lines[effectiveIndex]?.text ?? null) : null;
       const nextLine =
-        lyricsVm.activeIndex >= 0 ? (lyricsVm.lines[lyricsVm.activeIndex + 1]?.text ?? null) : null;
+        effectiveIndex >= 0 ? (lyricsVm.lines[effectiveIndex + 1]?.text ?? null) : null;
       return {
         title: vm.track.title,
         artist: vm.track.artist,
@@ -564,11 +586,26 @@ export function createIntegratedNasuIslandApp(
         elapsedLabel: vm.seekBar.elapsedLabel,
         durationLabel: vm.seekBar.durationLabel,
         fftBands: vm.fftBars.map((bar) => bar.value),
+        players: vm.players.map((p) => ({
+          playerId: p.playerId,
+          identity: p.identity,
+          isSelected: p.isSelected,
+          isPlaying: p.isPlaying,
+        })),
         lyricsPrevLine: prevLine,
         lyricsActiveLine: activeLine,
         lyricsNextLine: nextLine,
+        lyricsLoading: lyricsVm.loading,
+        lyricsLoadingLabel: translate('Querying lrclib…'),
+        lyricsLines: lyricsVm.lines.map((line) => ({
+          timeMs: line.timeMs,
+          text: line.text,
+        })),
+        lyricsActiveIndex: effectiveIndex,
+        lyricsPlainText: lyricsVm.plainText,
         lyricsEmptyLabel: lyricsVm.emptyLabel,
         lyricsOpen,
+        lyricsExpanded,
         onControl: (action) => {
           if (mediaHandle) {
             safeFireAndForget(mediaHandle.control(action));
@@ -579,11 +616,30 @@ export function createIntegratedNasuIslandApp(
             safeFireAndForget(mediaHandle.seekByRatio(ratio));
           }
         },
+        onSelectPlayer: (playerId) => {
+          if (mediaHandle) {
+            mediaHandle.selectPlayer(playerId);
+          }
+        },
+        onOpenMixer: () => {
+          coordinatorRef?.setNookMode('mixer');
+        },
         onToggleLyrics: () => {
           lyricsOpen = !lyricsOpen;
-          if (lyricsOpen && mediaHandle && vm.lyrics.lines.length === 0 && !vm.lyrics.plainText) {
+          if (!lyricsOpen) {
+            lyricsExpanded = false;
+          } else if (
+            mediaHandle &&
+            !lyricsVm.loading &&
+            vm.lyrics.lines.length === 0 &&
+            !vm.lyrics.plainText
+          ) {
             safeFireAndForget(mediaHandle.fetchLyricsForActiveTrack());
           }
+          coordinatorRef?.requestRender();
+        },
+        onToggleLyricsExpanded: () => {
+          lyricsExpanded = !lyricsExpanded;
           coordinatorRef?.requestRender();
         },
       };
@@ -646,12 +702,81 @@ export function createIntegratedNasuIslandApp(
       } catch {
         temperatureC = null;
       }
+      let diskUsage: PulseDiskUsage | null = null;
+      try {
+        diskUsage = options.readDiskUsage?.() ?? null;
+      } catch {
+        diskUsage = null;
+      }
+      const rawBt = mountedHandles.get(BLUETOOTH_WIDGET_ID);
+      const battery =
+        latestBatteryState ?? (isBluetoothWidgetHandle(rawBt) ? rawBt.getState().battery : null);
+
+      const cpuPct = Math.round(latest?.cpuPercent ?? 0);
+      const ramPct = Math.round(computeRamPercent(latest));
+      const gpuPct = latest?.gpuPercent !== undefined ? Math.round(latest.gpuPercent) : null;
+      const diskLabel = diskUsage
+        ? `${Math.round(diskUsage.percent)}% (${diskUsage.usedGb.toFixed(0)}/${diskUsage.totalGb.toFixed(0)} GB)`
+        : '—';
+      const batteryCharging =
+        battery?.state === 'charging' || battery?.state === 'pending-charge';
+      const batteryLabel = battery
+        ? `${Math.round(battery.percentage)}%${batteryCharging ? ` · ${translate('Charging')}` : ''}${latest?.powerWatts !== undefined && latest.powerWatts > 0 ? ` · ${latest.powerWatts.toFixed(1)} W` : ''}`
+        : latest?.powerWatts !== undefined
+          ? `${latest.powerWatts.toFixed(1)} W`
+          : '—';
+
+      const listRows = [
+        {
+          id: 'cpu' as const,
+          label: translate('CPU'),
+          valueLabel: `${cpuPct}%`,
+        },
+        {
+          id: 'ram' as const,
+          label: translate('Memory'),
+          valueLabel: latest
+            ? `${ramPct}% (${(latest.ramUsedMb / 1024).toFixed(1)} GB)`
+            : '0%',
+        },
+        {
+          id: 'gpu' as const,
+          label: translate('GPU'),
+          valueLabel: gpuPct !== null ? `${gpuPct}%` : '—',
+        },
+        {
+          id: 'disk' as const,
+          label: translate('Disk'),
+          valueLabel: diskLabel,
+        },
+        {
+          id: 'battery' as const,
+          label: translate('Battery'),
+          valueLabel: batteryLabel,
+        },
+        {
+          id: 'net-rx' as const,
+          label: translate('Download'),
+          valueLabel: formatBytesPerSecond(latest?.netRxBps ?? 0),
+        },
+        {
+          id: 'net-tx' as const,
+          label: translate('Upload'),
+          valueLabel: formatBytesPerSecond(latest?.netTxBps ?? 0),
+        },
+      ];
+
       return {
         viewMode: vm.viewMode,
         cpuPercent: latest?.cpuPercent ?? 0,
         ramPercent: computeRamPercent(latest),
         ramLabel: ramCard?.valueLabel ?? '0.0 / 0.0 GB',
         gpuPercent: latest?.gpuPercent ?? null,
+        diskPercent: diskUsage?.percent ?? null,
+        diskLabel,
+        batteryPercent: battery?.percentage ?? null,
+        batteryCharging,
+        batteryLabel,
         networkLabel: netCard?.valueLabel ?? '↓ 0 B/s · ↑ 0 B/s',
         powerWatts: latest?.powerWatts ?? null,
         temperatureC,
@@ -668,11 +793,7 @@ export function createIntegratedNasuIslandApp(
           fraction: r.fraction,
           valueLabel: r.valueLabel,
         })),
-        listRows: vm.listRows.map((row) => ({
-          id: row.id,
-          label: row.label,
-          valueLabel: row.valueLabel,
-        })),
+        listRows,
       };
     },
 
@@ -684,8 +805,10 @@ export function createIntegratedNasuIslandApp(
       const vm = timerHandle.getViewModel();
       return {
         mode: vm.mode,
+        phase: vm.phase,
         phaseLabel: vm.phaseLabel,
         status: vm.status,
+        doneLabel: translate('Timer Done'),
         formattedTime: vm.formattedTime,
         progressRatio: vm.progressRatio,
         quickMinutes: vm.ruler.selectedMinutes,
@@ -694,6 +817,7 @@ export function createIntegratedNasuIslandApp(
         canPause: vm.controls.canPause,
         canResume: vm.controls.canResume,
         canReset: vm.controls.canReset,
+        canSkipPhase: vm.controls.canSkipPhase,
         onSetMode: (mode) => {
           timerHandle.setMode(mode);
         },
@@ -714,6 +838,9 @@ export function createIntegratedNasuIslandApp(
         },
         onReset: () => {
           timerHandle.reset();
+        },
+        onSkipPhase: () => {
+          timerHandle.skipPhase();
         },
       };
     },
@@ -805,9 +932,11 @@ export function createIntegratedNasuIslandApp(
     const defaultOutput = mixerState?.outputs.find((o) => o.isDefault) ?? mixerState?.outputs[0];
 
     return {
-      batteryPercent: btState?.battery?.percentage ?? null,
+      batteryPercent:
+        latestBatteryState?.percentage ?? btState?.battery?.percentage ?? null,
       batteryCharging:
-        btState?.battery?.state === 'charging' || btState?.battery?.state === 'pending-charge',
+        (latestBatteryState ?? btState?.battery)?.state === 'charging' ||
+        (latestBatteryState ?? btState?.battery)?.state === 'pending-charge',
       bluetoothConnectedCount: btState ? btState.devices.filter((d) => d.connected).length : 0,
       audioMuted: defaultOutput?.muted ?? false,
     };

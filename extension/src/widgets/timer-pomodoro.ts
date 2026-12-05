@@ -698,6 +698,9 @@ export function createTimerPomodoroWidgetPlugin(
                 ? t('Short Break')
                 : t('Long Break');
 
+        const isRestPhase = st.mode === 'pomodoro' && st.phase !== 'work';
+        const progressFillColor = isRestPhase ? '#4ade80' : '#f59e0b';
+
         return {
           widgetId: TIMER_WIDGET_ID,
           title: t('Timer & Pomodoro'),
@@ -709,7 +712,7 @@ export function createTimerPomodoroWidgetPlugin(
           formattedTime: formatCountdownMs(st.remainingMs),
           progressRatio: st.progressRatio,
           progressTrackColor: AESTHETIC_V3_TOKENS.trackBackground,
-          progressFillColor: AESTHETIC_V3_TOKENS.monochromePrimary,
+          progressFillColor,
           ruler: {
             selectedMinutes: st.quickMinutes,
             minMinutes: MIN_QUICK_TIMER_MINUTES,

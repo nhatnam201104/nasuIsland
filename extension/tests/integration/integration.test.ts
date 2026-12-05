@@ -2522,3 +2522,609 @@ test('PR #8 P1/4 (#1/#4/#5): concave-ear notch glass, hover-peek 120ms, fullscre
   assert.equal(displaySignals.activeSignalCount, 0);
   assert.equal(stageSignals.activeSignalCount, 0);
 });
+
+test('PR #8 P2/4 (#2/#7/#8/#10/#11): in-place FFT/position/pulse/timer updates (0 gridBox rebuilds), Gio.FileIcon real cover + vinyl fallback, hover scrubber, player chips, loading/3-tier/expandable lyrics, 6-metric Pulse list & numbered TimerRuler Focus/Rest + Live Activity + Timer Done', async () => {
+  const timerDriver = new ControlledTimerDriver();
+  const settings = new FakeGSettings();
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'vi');
+  const stageSignals = new FakeSignalEmitter();
+  const chromeActors = new Map<GjsActorLike, Record<string, boolean> | undefined>();
+  const cairoTextDraws: { readonly styleClass: string; readonly texts: string[] }[] = [];
+  let gridRemoveAllChildrenCalls = 0;
+
+  class P2RichActor extends FakeSignalEmitter implements GjsActorLike {
+    public style_class: string;
+    public visible = true;
+    public text = '';
+    public label = '';
+    public icon_name = '';
+    public gicon: unknown = undefined;
+    public accessible_name = '';
+    public style = '';
+    public reactive = false;
+    public hover = false;
+    public can_focus = false;
+    public opacity = 255;
+    public scale_x = 1;
+    public scale_y = 1;
+    public translation_x = 0;
+    public translation_y = 0;
+    public width = 0;
+    public height = 0;
+    public clip_to_allocation = false;
+    public _delegate: unknown = undefined;
+    public readonly children: P2RichActor[] = [];
+
+    public constructor(params?: Record<string, unknown>) {
+      super();
+      this.style_class = typeof params?.['style_class'] === 'string' ? params['style_class'] : '';
+      if (typeof params?.['text'] === 'string') {
+        this.text = params['text'];
+      }
+      if (typeof params?.['label'] === 'string') {
+        this.label = params['label'];
+      }
+      if (typeof params?.['icon_name'] === 'string') {
+        this.icon_name = params['icon_name'];
+      }
+      if (params?.['gicon'] !== undefined) {
+        this.gicon = params['gicon'];
+      }
+      if (typeof params?.['accessible_name'] === 'string') {
+        this.accessible_name = params['accessible_name'];
+      }
+      if (typeof params?.['style'] === 'string') {
+        this.style = params['style'];
+      }
+      if (typeof params?.['reactive'] === 'boolean') {
+        this.reactive = params['reactive'];
+      }
+      if (typeof params?.['clip_to_allocation'] === 'boolean') {
+        this.clip_to_allocation = params['clip_to_allocation'];
+      }
+    }
+
+    public set_position(_x: number, _y: number): void {}
+    public set_size(width: number, height: number): void {
+      this.width = width;
+      this.height = height;
+    }
+    public get_size(): readonly [number, number] {
+      return [Math.max(1, this.width), Math.max(1, this.height)];
+    }
+    public set_child(child: GjsActorLike | null): void {
+      this.children.length = 0;
+      if (child) {
+        this.children.push(child as P2RichActor);
+      }
+    }
+    public add_child(child: GjsActorLike): void {
+      this.children.push(child as P2RichActor);
+    }
+    public remove_all_children(): void {
+      if (this.style_class.includes('nasu-nook-grid')) {
+        gridRemoveAllChildrenCalls += 1;
+      }
+      this.children.length = 0;
+    }
+    public get_children(): readonly GjsActorLike[] {
+      return [...this.children];
+    }
+    public get_surface_size(): readonly [number, number] {
+      return [Math.max(10, this.width), Math.max(10, this.height)];
+    }
+    public get_context(): GjsCairoContextLike {
+      const texts: string[] = [];
+      cairoTextDraws.push({ styleClass: this.style_class, texts });
+      return {
+        save() {},
+        restore() {},
+        setSourceRGBA() {},
+        setLineWidth() {},
+        setLineCap() {},
+        moveTo() {},
+        lineTo() {},
+        arc() {},
+        rectangle() {},
+        closePath() {},
+        clip() {},
+        stroke() {},
+        fill() {},
+        selectFontFace() {},
+        setFontSize() {},
+        showText(text: string) {
+          texts.push(text);
+        },
+        textExtents(text: string) {
+          return { width: text.length * 5, height: 8 };
+        },
+        $dispose() {},
+      };
+    }
+    public queue_repaint(): void {
+      this.emit('repaint', this);
+    }
+    public ease(params: Record<string, unknown>): void {
+      if (typeof params['onComplete'] === 'function') {
+        (params['onComplete'] as () => void)();
+      }
+    }
+    public remove_all_transitions(): void {}
+    public destroy(): void {
+      this.children.length = 0;
+    }
+  }
+
+  const walk = (root: P2RichActor): P2RichActor[] => {
+    const out: P2RichActor[] = [root];
+    for (const child of root.children) {
+      out.push(...walk(child));
+    }
+    return out;
+  };
+  const allNodes = (): P2RichActor[] => {
+    const out: P2RichActor[] = [];
+    for (const actor of chromeActors.keys()) {
+      out.push(...walk(actor as P2RichActor));
+    }
+    return out;
+  };
+
+  class FakeFileIcon {
+    public readonly file: { readonly uri: string };
+    public constructor(params: { readonly file: { readonly uri: string } }) {
+      this.file = params.file;
+    }
+  }
+
+  const existingLocalUris = new Set(['file:///tmp/real-cover.png']);
+  const modules: GnomeRuntimeModules = {
+    St: {
+      BoxLayout: P2RichActor as unknown as GjsShellRuntimeModules['St']['BoxLayout'],
+      Label: P2RichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['Label']>,
+      Button: P2RichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['Button']>,
+      Icon: P2RichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['Icon']>,
+      ScrollView: P2RichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['ScrollView']>,
+      DrawingArea: P2RichActor as unknown as NonNullable<GjsShellRuntimeModules['St']['DrawingArea']>,
+      PolicyType: { AUTOMATIC: 1, NEVER: 2 },
+    },
+    Main: {
+      layoutManager: {
+        monitors: [{ index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080 }],
+        primaryIndex: 0,
+        panelBox: { height: 32 },
+        addChrome(actor, params) {
+          chromeActors.set(actor, params);
+        },
+        removeChrome(actor) {
+          chromeActors.delete(actor);
+        },
+      },
+      panel: { visible: true, height: 32 },
+    },
+    Clutter: {
+      EventType: { MOTION: 3, KEY_PRESS: 1, BUTTON_PRESS: 6, SCROLL: 8 },
+      ScrollDirection: { UP: 0, DOWN: 1, SMOOTH: 4 },
+      Orientation: { HORIZONTAL: 0, VERTICAL: 1 },
+      ActorAlign: { FILL: 0, START: 1, CENTER: 2, END: 3 },
+      AnimationMode: { EASE_OUT_BACK: 27, EASE_OUT_EXPO: 18, EASE_OUT_QUAD: 3, EASE_IN_QUAD: 2 },
+      KEY_Escape: 0xff1b,
+      EVENT_STOP: true,
+      EVENT_PROPAGATE: false,
+    },
+    Gio: {
+      File: {
+        new_for_uri(uri: string) {
+          return {
+            uri,
+            query_exists: () => existingLocalUris.has(uri),
+          };
+        },
+      },
+      FileIcon: FakeFileIcon as unknown as NonNullable<NonNullable<GjsShellRuntimeModules['Gio']>['FileIcon']>,
+    },
+    global: { stage: stageSignals },
+    hasShellGlobal: true,
+  };
+
+  let seekPositionMs = 55_000;
+  const lyricsGate: { resolve: ((payload: Record<string, unknown>) => void) | null } = {
+    resolve: null,
+  };
+  let holdNextLyrics = true;
+
+  const spotifyTrack = {
+    playerId: 'org.mpris.MediaPlayer2.spotify',
+    identity: 'Spotify',
+    playbackStatus: 'playing' as const,
+    title: 'Glass Horizon',
+    artist: 'Nasu Collective',
+    album: 'Nocturne',
+    artUrl: 'file:///tmp/real-cover.png',
+    durationMs: 200_000,
+    positionMs: seekPositionMs,
+    canControl: true,
+  };
+  const firefoxTrack = {
+    playerId: 'org.mpris.MediaPlayer2.firefox',
+    identity: 'Firefox',
+    playbackStatus: 'paused' as const,
+    title: 'Missing Cover Track',
+    artist: 'LoFi Lab',
+    album: 'Tape',
+    artUrl: 'file:///tmp/missing-cover.png',
+    durationMs: 180_000,
+    positionMs: 10_000,
+    canControl: true,
+  };
+
+  let activeConn: { push: (line: string) => void } | null = null;
+  const emitDaemonEvent = (event: IpcEvent['event'], payload: Record<string, unknown>): void => {
+    activeConn?.push(
+      encodeNdjsonLine({
+        protocolVersion: IPC_PROTOCOL_VERSION,
+        kind: 'event',
+        event,
+        payload,
+      } as IpcEvent),
+    );
+  };
+
+  const transport: IpcTransport = {
+    async connect(_socketPath: string, callbacks: IpcTransportCallbacks): Promise<IpcTransportConnection> {
+      let open = true;
+      activeConn = {
+        push: (line: string) => {
+          if (open) {
+            callbacks.onData(line);
+          }
+        },
+      };
+      return {
+        write(data: string): void {
+          for (const line of data.split('\n').filter((l) => l.trim().length > 0)) {
+            const msg = decodeNdjsonLine(line) as IpcRequest;
+            if (msg.method === 'lyrics.get' && holdNextLyrics) {
+              holdNextLyrics = false;
+              const reqId = msg.id;
+              lyricsGate.resolve = (result) => {
+                if (open) {
+                  callbacks.onData(
+                    encodeNdjsonLine({
+                      protocolVersion: IPC_PROTOCOL_VERSION,
+                      kind: 'response',
+                      id: reqId,
+                      ok: true,
+                      result,
+                    } as IpcResponse),
+                  );
+                }
+              };
+              continue;
+            }
+            let result: Record<string, unknown> = { status: 'ok', daemonVersion: '0.1.0', protocolVersion: '1.0', uptimeMs: 10 };
+            if (msg.method === 'stream.subscribe' || msg.method === 'stream.unsubscribe') {
+              result = { channel: (msg.params as { channel: string }).channel, activeCount: 1 };
+            } else if (msg.method === 'media.listPlayers') {
+              result = { players: [{ ...spotifyTrack, positionMs: seekPositionMs }, firefoxTrack] };
+            } else if (msg.method === 'media.seek') {
+              seekPositionMs = Number((msg.params as { positionMs: number }).positionMs ?? 0);
+              result = { playerId: spotifyTrack.playerId, positionMs: seekPositionMs };
+            } else if (msg.method === 'lyrics.get') {
+              result = {
+                kind: 'lyrics.response',
+                source: 'lrclib',
+                syncedLines: [
+                  { timeMs: 20_000, text: 'Verse one glowing' },
+                  { timeMs: 50_000, text: 'Chorus in liquid glass' },
+                  { timeMs: 100_000, text: 'Bridge across midnight' },
+                  { timeMs: 150_000, text: 'Final quiet fade' },
+                ],
+              };
+            } else if (msg.method === 'pulse.getSnapshot') {
+              result = {
+                timestampMs: 1_700_000_000_000,
+                cpuPercent: 24,
+                ramUsedMb: 8_192,
+                ramTotalMb: 16_384,
+                gpuPercent: 31,
+                netRxBps: 240_000,
+                netTxBps: 64_000,
+                powerWatts: 15.2,
+              };
+            } else if (msg.method === 'audio.listStreams') {
+              result = { streams: [] };
+            } else if (msg.method === 'audio.listOutputs') {
+              result = { outputs: [] };
+            } else if (msg.method === 'bluetooth.listDevices') {
+              result = { devices: [] };
+            } else if (msg.method === 'battery.getState') {
+              result = { percentage: 78, state: 'charging', lowSticky: false };
+            } else if (msg.method === 'downloads.list') {
+              result = { items: [] };
+            }
+            callbacks.onData(
+              encodeNdjsonLine({
+                protocolVersion: IPC_PROTOCOL_VERSION,
+                kind: 'response',
+                id: msg.id,
+                ok: true,
+                result,
+              } as IpcResponse),
+            );
+          }
+        },
+        get isOpen(): boolean {
+          return open;
+        },
+        dispose(): void {
+          open = false;
+        },
+      };
+    },
+  };
+
+  const ipc = createIpcClientHandle({ transport });
+  const bridge = createGnomeRuntimeBridge(modules);
+  const app = createIntegratedNasuIslandApp({
+    timerDriver,
+    settings,
+    ipc,
+    runtimeBridge: bridge,
+    readCpuTemperatureC: () => 56,
+    readDiskUsage: () => ({ usedGb: 240, totalGb: 512, percent: 47 }),
+    widgets: {
+      timer: {
+        tickIntervalMs: 1_000,
+        initialQuickMinutes: 1,
+        pomodoroConfig: {
+          workMinutes: 1,
+          shortBreakMinutes: 1,
+          longBreakMinutes: 2,
+          cyclesBeforeLongBreak: 2,
+        },
+      },
+    },
+    autoConnectIpc: false,
+  });
+
+  app.start();
+  await ipc.connect();
+  emitDaemonEvent('battery.state', { percentage: 78, state: 'charging', lowSticky: false });
+  app.coordinator.setNookMode('nook');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // #2. Compact Nook preserves ears + top-rim + compact height and uses short Timer badge ("Nhanh"/"Quick"), never "Hẹn giờ nhanh"
+  const compactNodes = allNodes();
+  assert.ok(compactNodes.some((n) => n.style_class.includes('nasu-nook-ear')));
+  assert.ok(compactNodes.some((n) => n.style_class.includes('nasu-nook-top-rim')));
+  assert.ok(compactNodes.some((n) => n.style_class.includes('nasu-card-badge') && n.text === 'Nhanh'));
+  assert.equal(
+    compactNodes.some((n) => n.style_class.includes('nasu-card-badge') && n.text.includes('Hẹn giờ nhanh')),
+    false,
+  );
+
+  // #7a. Real local file:// cover art renders via Gio.FileIcon inside St.Icon (not Cairo vinyl)
+  const coverImageFrame = compactNodes.find((n) => n.style_class.includes('nasu-media-cover--image'));
+  assert.ok(coverImageFrame);
+  const coverIcon = walk(coverImageFrame).find((n) => n.style_class.includes('nasu-media-cover-icon'));
+  assert.ok(coverIcon && coverIcon.gicon instanceof FakeFileIcon);
+  assert.equal((coverIcon.gicon as FakeFileIcon).file.uri, 'file:///tmp/real-cover.png');
+
+  // #A. In-place FFT, media.positionMs, pulse.sample updates trigger ZERO gridBox.remove_all_children() rebuilds!
+  const rebuildsBeforeHighFreq = gridRemoveAllChildrenCalls;
+  const compactFftBarsBefore = allNodes().filter((n) => n.style_class.includes('nasu-fft-bar'));
+  assert.equal(compactFftBarsBefore.length, 8);
+
+  for (let frameIdx = 0; frameIdx < 5; frameIdx += 1) {
+    emitDaemonEvent('fft.frame', {
+      timestampMs: 1_000 + frameIdx * 33,
+      bands: Array.from({ length: 16 }, (_, b) => ((frameIdx + b) % 5) * 0.22),
+    });
+  }
+  assert.equal(
+    gridRemoveAllChildrenCalls,
+    rebuildsBeforeHighFreq,
+    'High-frequency fft.frame updates must update bars in-place without rebuilding gridBox',
+  );
+  assert.ok(compactFftBarsBefore.some((bar) => bar.height > 4));
+
+  // Position update on same track also updates scrubber & elapsed time in-place with 0 gridBox rebuilds
+  emitDaemonEvent('media.state', { ...spotifyTrack, positionMs: 85_000 });
+  assert.equal(gridRemoveAllChildrenCalls, rebuildsBeforeHighFreq);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-meta-caption') && n.text === '1:25'));
+
+  // Pulse samples update sparklines & large % values in-place with 0 gridBox rebuilds
+  emitDaemonEvent('pulse.sample', {
+    timestampMs: 1_700_000_002_000,
+    cpuPercent: 48,
+    ramUsedMb: 10_240,
+    ramTotalMb: 16_384,
+    gpuPercent: 42,
+    netRxBps: 500_000,
+    netTxBps: 120_000,
+    powerWatts: 19.5,
+  });
+  assert.equal(gridRemoveAllChildrenCalls, rebuildsBeforeHighFreq);
+  assert.equal(allNodes().filter((n) => n.style_class.includes('nasu-pulse-sparkline')).length, 3);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-pulse-metric-value') && n.text === '48%'));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-pulse-metric-value') && n.text === '42%'));
+
+  // #10. Pulse list mode displays all 6 telemetry groups: CPU, RAM, GPU, Disk, Battery, Network
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'list');
+  const pulseListTexts = allNodes()
+    .filter((n) => n.style_class.includes('nasu-pulse-list-row'))
+    .map((row) => walk(row).map((c) => c.text).join(' '));
+  assert.equal(pulseListTexts.length, 6);
+  assert.ok(pulseListTexts.some((t) => t.includes('CPU') && t.includes('48%')));
+  assert.ok(pulseListTexts.some((t) => t.includes('Bộ nhớ') && t.includes('63%')));
+  assert.ok(pulseListTexts.some((t) => t.includes('GPU') && t.includes('42%')));
+  assert.ok(pulseListTexts.some((t) => t.includes('Đĩa') && t.includes('47%')));
+  assert.ok(pulseListTexts.some((t) => t.includes('Pin') && t.includes('78%')));
+  assert.ok(pulseListTexts.some((t) => t.includes('Mạng')));
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.pulseViewMode, 'cards');
+
+  // #7 & #8. Switch to Media tab -> verify "L" next to title, scrubber hover 4->8px, player chips, loading/3-tier/expand lyrics
+  app.coordinator.setNookMode('music');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const titleRow = allNodes().find((n) => n.style_class.includes('nasu-media-title-row'));
+  assert.ok(titleRow);
+  const lyricsBtn = walk(titleRow).find((n) => n.style_class.includes('nasu-lyrics-toggle-btn'));
+  assert.ok(lyricsBtn, 'Lyrics "L" button must be placed right next to the Media title');
+
+  // 16-bar FFT in Media tab updates in-place with 0 gridBox rebuilds
+  const mediaFftBars = allNodes().filter((n) => n.style_class.includes('nasu-fft-bar'));
+  assert.equal(mediaFftBars.length, 16);
+  const rebuildsInMedia = gridRemoveAllChildrenCalls;
+  emitDaemonEvent('fft.frame', {
+    timestampMs: 2_000,
+    bands: Array.from({ length: 16 }, () => 0.8),
+  });
+  assert.equal(gridRemoveAllChildrenCalls, rebuildsInMedia);
+  assert.ok(mediaFftBars.every((bar) => bar.height >= 16));
+
+  // Scrubber hover thickens track from 4px -> 8px and restores 4px on leave
+  const scrubber = allNodes().find((n) => n.style_class.includes('nasu-media-scrubber'));
+  const track = allNodes().find((n) => n.style_class.includes('nasu-media-progress-track'));
+  assert.ok(scrubber && track);
+  assert.equal(track.height, 4);
+  scrubber.emit('enter-event');
+  assert.equal(track.height, 8);
+  scrubber.emit('leave-event');
+  assert.equal(track.height, 4);
+
+  // Lyrics loading state ("Đang tìm lời bài hát…" / "Querying lrclib…")
+  lyricsBtn.emit('clicked');
+  assert.ok(
+    allNodes().some(
+      (n) => n.style_class.includes('nasu-lyrics-loading') && n.text === 'Đang tìm lời bài hát…',
+    ),
+  );
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'en');
+  assert.ok(
+    allNodes().some(
+      (n) => n.style_class.includes('nasu-lyrics-loading') && n.text === 'Querying lrclib…',
+    ),
+  );
+
+  // Resolve LRCLIB response -> 3-tier synced lyrics appear; seeking shifts active line IN-PLACE (0 gridBox rebuilds!)
+  assert.ok(lyricsGate.resolve);
+  lyricsGate.resolve({
+    kind: 'lyrics.response',
+    source: 'lrclib',
+    syncedLines: [
+      { timeMs: 20_000, text: 'Verse one glowing' },
+      { timeMs: 50_000, text: 'Chorus in liquid glass' },
+      { timeMs: 100_000, text: 'Bridge across midnight' },
+      { timeMs: 150_000, text: 'Final quiet fade' },
+    ],
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-lyrics-prev') && n.text.includes('Verse one')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-lyrics-active') && n.text.includes('Chorus in liquid glass')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-lyrics-next') && n.text.includes('Bridge across midnight')));
+
+  const rebuildsBeforeSeek = gridRemoveAllChildrenCalls;
+  const activeScrubber = allNodes().find((n) => n.style_class.includes('nasu-media-scrubber'));
+  assert.ok(activeScrubber);
+  activeScrubber.width = 200;
+  // 120 / 200 = 0.60 * 200_000ms = 120_000ms -> activates line 2 ("Bridge across midnight")
+  activeScrubber.emit('button-press-event', { get_coords: () => [120, 4] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(gridRemoveAllChildrenCalls, rebuildsBeforeSeek);
+  assert.ok(
+    allNodes().some(
+      (n) => n.style_class.includes('nasu-lyrics-active') && n.text.includes('Bridge across midnight'),
+    ),
+  );
+
+  // Expand / Collapse full synced lyrics list
+  const expandBtn = allNodes().find((n) => n.style_class.includes('nasu-lyrics-expand-btn'));
+  assert.ok(expandBtn && expandBtn.label === 'Expand');
+  expandBtn.emit('clicked');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-lyrics-list')));
+  const collapseBtn = allNodes().find((n) => n.style_class.includes('nasu-lyrics-expand-btn'));
+  assert.ok(collapseBtn && collapseBtn.label === 'Collapse');
+  collapseBtn.emit('clicked');
+  assert.equal(allNodes().some((n) => n.style_class.includes('nasu-lyrics-list')), false);
+
+  // Player switcher chip switches to Firefox whose local cover file is missing -> falls back cleanly to Cairo vinyl!
+  const playerChips = allNodes().filter((n) => n.style_class.includes('nasu-player-chip'));
+  assert.equal(playerChips.length, 2);
+  const firefoxChip = playerChips.find((c) => c.label === 'Firefox');
+  assert.ok(firefoxChip);
+  firefoxChip.emit('clicked');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-media-cover--vinyl')));
+  assert.equal(allNodes().some((n) => n.style_class.includes('nasu-media-cover--image')), false);
+
+  // Output shortcut button opens Mixer tab
+  const outputBtn = allNodes().find((n) => n.style_class.includes('nasu-media-output-btn'));
+  assert.ok(outputBtn);
+  outputBtn.emit('clicked');
+  assert.equal(app.coordinator.nook.getMode(), 'mixer');
+
+  // #11. Timer & Pomodoro: numbered TimerRuler, Focus (#f59e0b) vs Rest (#4ade80), live countdown + Live Activity + "Timer Done"
+  cairoTextDraws.length = 0;
+  app.coordinator.setNookMode('timer');
+  const rulerDraw = cairoTextDraws.find((entry) => entry.styleClass.includes('nasu-timer-ruler'));
+  assert.ok(rulerDraw);
+  for (const milestone of ['5', '10', '15', '20', '25', '30', '45', '60']) {
+    assert.ok(
+      rulerDraw.texts.includes(milestone),
+      `Expected TimerRuler Cairo draw to render minute label "${milestone}"`,
+    );
+  }
+
+  // Switch to Pomodoro -> Focus -> Skip to Rest -> verify Rest classes
+  const pomodoroBtn = allNodes().find((n) => n.label === 'Pomodoro');
+  assert.ok(pomodoroBtn);
+  pomodoroBtn.emit('clicked');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-timer-readout--focus')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-timer-ruler--focus')));
+
+  const skipBtn = allNodes().find((n) => n.accessible_name === 'Skip');
+  assert.ok(skipBtn);
+  skipBtn.emit('clicked');
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-timer-readout--rest')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-timer-ruler--rest')));
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-card-badge--rest')));
+
+  // Flush transient battery-charge / media-peek banners so Timer becomes primary Live Activity
+  while (timerDriver.fireNextTimeout() !== null) {
+    // Drain transient activity timers
+  }
+
+  // Start live countdown -> verify ticks update in-place (0 gridBox rebuilds!) and sync Live Activity
+  const startBtn = allNodes().find((n) => n.style_class.includes('nasu-chip-btn--primary'));
+  assert.ok(startBtn);
+  startBtn.emit('clicked');
+  assert.equal(app.coordinator.activities.getSnapshot().active?.kind, 'timer');
+  const rebuildsWhileRunning = gridRemoveAllChildrenCalls;
+
+  timerDriver.tickIntervals(2);
+  assert.equal(gridRemoveAllChildrenCalls, rebuildsWhileRunning);
+  assert.ok(allNodes().some((n) => n.style_class.includes('nasu-timer-readout') && n.text === '00:58'));
+  assert.equal(app.coordinator.activities.getSnapshot().active?.rightWing.label, '00:58');
+
+  // Advance to 00:00 -> displays "Timer Done" (en) and "Hết giờ" (vi) + clears Live Activity + quick Reset works
+  timerDriver.tickIntervals(58);
+  assert.ok(
+    allNodes().some((n) => n.style_class.includes('nasu-timer-done-banner') && n.text === 'Timer Done'),
+  );
+  assert.equal(app.coordinator.activities.getSnapshot().active, null);
+  settings.setRaw(GSETTINGS_SCHEMA_KEYS.language, 'vi');
+  assert.ok(
+    allNodes().some((n) => n.style_class.includes('nasu-timer-done-banner') && n.text === 'Hết giờ'),
+  );
+
+  const quickResetBtn = allNodes().find((n) => n.accessible_name === 'Khôi phục');
+  assert.ok(quickResetBtn);
+  quickResetBtn.emit('clicked');
+  assert.equal(allNodes().some((n) => n.style_class.includes('nasu-timer-done-banner')), false);
+
+  app.dispose();
+  assert.equal(app.scope.activeCount, 0);
+  assert.equal(chromeActors.size, 0);
+});

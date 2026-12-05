@@ -16,10 +16,11 @@ import {
   type SeamlessBarSlotLayout,
 } from './monitors.js';
 import {
-  buildInteractiveWidgetCard,
+  createInteractiveWidgetCard,
+  createLocalCoverImageActor,
   downsampleFftBands,
   getDedicatedTabWidgetIds,
-  sanitizeLocalArtUrl,
+  type InteractiveWidgetCardHandle,
   type NookWidgetSurfaceProvider,
   type TrackedActorSignal,
 } from './nook-widgets-view.js';
@@ -125,6 +126,10 @@ export interface GjsCairoContextLike {
   strokePreserve?(): void;
   fill(): void;
   fillPreserve?(): void;
+  selectFontFace?(family: string, slant: number, weight: number): void;
+  setFontSize?(size: number): void;
+  showText?(text: string): void;
+  textExtents?(text: string): { readonly width: number; readonly height: number };
   $dispose?(): void;
 }
 
@@ -283,6 +288,25 @@ export interface GjsStDrawingAreaCtor {
   new (params?: Record<string, unknown>): GjsActorLike;
 }
 
+export interface GjsGioFileLike {
+  query_exists?(cancellable: unknown): boolean;
+}
+
+export interface GjsGioLike {
+  readonly File?: {
+    new_for_uri?(uri: string): GjsGioFileLike;
+    new_for_path?(path: string): GjsGioFileLike;
+  };
+  readonly FileIcon?: new (params: { readonly file: GjsGioFileLike }) => unknown;
+  readonly SettingsSchemaSource?: {
+    get_default?(): { lookup?(id: string, recursive: boolean): unknown };
+  };
+  readonly Settings?: new (params: { schema_id: string }) => {
+    get_value?(key: string): { deepUnpack?(): unknown };
+    get_uint?(key: string): number;
+  };
+}
+
 export interface GjsShellRuntimeModules {
   readonly St: {
     readonly BoxLayout: GjsStBoxLayoutCtor;
@@ -313,6 +337,7 @@ export interface GjsShellRuntimeModules {
   readonly Graphene?: GjsGrapheneLike;
   readonly Pango?: GjsPangoLike;
   readonly Shell?: GjsShellBlurLike;
+  readonly Gio?: GjsGioLike;
   readonly hasShellGlobal?: boolean;
 }
 
@@ -363,9 +388,9 @@ const NOOK_TAB_MODES: readonly { readonly mode: OpenNookMode; readonly labelKey:
 ] as const;
 
 const COMPACT_NOOK_COLUMN_WEIGHTS: Readonly<Record<string, number>> = {
-  media: 1.38,
+  media: 1.32,
   pulse: 1.0,
-  timer: 0.9,
+  timer: 0.96,
   'volume-mixer': 1.15,
   downloads: 1.05,
   bluetooth: 0.95,
@@ -461,6 +486,8 @@ interface MountedNookTree {
   >;
   readonly staticSignals: TrackedActorSignal[];
   readonly bodySignals: TrackedActorSignal[];
+  bodyStructuralKey: string | null;
+  mountedCards: InteractiveWidgetCardHandle[];
 }
 
 export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModules | null> {
@@ -469,6 +496,7 @@ export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModul
   const grapheneSpecifier = ['gi:', '//Graphene'].join('');
   const pangoSpecifier = ['gi:', '//Pango'].join('');
   const shellSpecifier = ['gi:', '//Shell'].join('');
+  const gioSpecifier = ['gi:', '//Gio'].join('');
   const mainSpecifier = ['resource:', '///org/gnome/shell/ui/main.js'].join('');
   try {
     const stMod = (await import(stSpecifier)) as { default?: GjsShellRuntimeModules['St'] };
@@ -476,7 +504,7 @@ export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModul
     if (!stMod.default || !mainMod.layoutManager) {
       return null;
     }
-    const [clutterMod, grapheneMod, pangoMod, shellMod] = await Promise.all([
+    const [clutterMod, grapheneMod, pangoMod, shellMod, gioMod] = await Promise.all([
       import(clutterSpecifier)
         .then((mod) => (mod as { default?: GjsShellRuntimeModules['Clutter'] }).default)
         .catch(() => undefined),
@@ -489,6 +517,9 @@ export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModul
       import(shellSpecifier)
         .then((mod) => (mod as { default?: GjsShellBlurLike }).default)
         .catch(() => undefined),
+      import(gioSpecifier)
+        .then((mod) => (mod as { default?: GjsGioLike }).default)
+        .catch(() => undefined),
     ]);
     const shellGlobal = (globalThis as { global?: { stage?: unknown } }).global;
     return {
@@ -498,6 +529,7 @@ export async function loadGjsShellRuntimeModules(): Promise<GjsShellRuntimeModul
       ...(grapheneMod ? { Graphene: grapheneMod } : {}),
       ...(pangoMod ? { Pango: pangoMod } : {}),
       ...(shellMod ? { Shell: shellMod } : {}),
+      ...(gioMod ? { Gio: gioMod } : {}),
       hasShellGlobal: Boolean(shellGlobal?.stage),
     };
   } catch {
@@ -610,13 +642,13 @@ function computeNookPanelHeight(
     return Math.min(maxPanelHeight, Math.max(185, desiredHeight));
   }
   if (mode === 'music') {
-    desiredHeight = 272;
+    desiredHeight = 296;
   } else if (mode === 'mixer') {
     desiredHeight = 264;
   } else if (mode === 'tray') {
     desiredHeight = 274;
   } else if (mode === 'timer') {
-    desiredHeight = 250;
+    desiredHeight = 272;
   } else if (mode === 'bluetooth') {
     desiredHeight = 248;
   } else {
@@ -995,15 +1027,15 @@ export function createGjsShellSurfaceAdapter(
   };
 
   const createMiniAlbumArt = (artUrl: string | undefined): GjsActorLike => {
-    const safeUrl = sanitizeLocalArtUrl(artUrl);
-    if (safeUrl) {
-      const box = new modules.St.BoxLayout({
-        style_class: 'nasu-pill-mini-art nasu-pill-mini-art--image',
-        can_focus: false,
-        style: `background-image: url("${safeUrl}"); background-size: 18px 18px;`,
-      });
-      safeSetSize(box, 18, 18);
-      return box;
+    const localCover = createLocalCoverImageActor(
+      modules,
+      artUrl,
+      18,
+      'nasu-pill-mini-art',
+      5,
+    );
+    if (localCover) {
+      return localCover;
     }
     const vinyl = new modules.St.BoxLayout({
       style_class: 'nasu-pill-mini-art nasu-pill-mini-art--vinyl',
@@ -2461,6 +2493,8 @@ export function createGjsShellSurfaceAdapter(
       tabButtons,
       staticSignals,
       bodySignals: [],
+      bodyStructuralKey: null,
+      mountedCards: [],
     };
     return nookTree;
   };
@@ -2496,7 +2530,9 @@ export function createGjsShellSurfaceAdapter(
     const targetWidth = currentMode === 'nook' && !isEditMode ? 676 : 680;
     const panelWidth = Math.min(targetWidth, Math.max(360, activeLayout.monitor.width - 32));
     const maxPanelHeight = Math.min(460, Math.max(220, activeLayout.monitor.height - 96));
-    const panelHeight = computeNookPanelHeight(
+    const mediaSnapshotForHeight =
+      currentMode === 'music' ? (options.widgetProvider?.getMediaView?.() ?? null) : null;
+    const basePanelHeight = computeNookPanelHeight(
       currentMode,
       isEditMode,
       enabledItems.length,
@@ -2504,6 +2540,12 @@ export function createGjsShellSurfaceAdapter(
       maxPanelHeight,
       Boolean(options.widgetProvider),
     );
+    const panelHeight =
+      currentMode === 'music' &&
+      mediaSnapshotForHeight?.lyricsOpen &&
+      mediaSnapshotForHeight?.lyricsExpanded
+        ? Math.min(maxPanelHeight, Math.max(basePanelHeight, 336))
+        : basePanelHeight;
 
     const minX = activeLayout.monitor.x + 12;
     const maxX = Math.max(minX, activeLayout.monitor.x + activeLayout.monitor.width - panelWidth - 12);
@@ -2605,302 +2647,436 @@ export function createGjsShellSurfaceAdapter(
       ? 'nasu-nook-grid nasu-nook-grid--edit'
       : 'nasu-nook-grid';
 
-    disconnectSignals(panel.bodySignals);
-    panel.gridBox.remove_all_children?.();
-
-    const buildFallbackCard = (
-      titleKey: string,
-      widgetId: string,
-      mounted: boolean,
-      cardClasses: readonly string[],
-    ): GjsActorLike => {
-      const card = new modules.St.BoxLayout({
-        style_class: cardClasses.join(' '),
-        orientation: verticalOrientation,
-        x_expand: true,
-        can_focus: false,
-      });
-      card.add_child?.(
-        new LabelCtor({
-          style_class: 'nasu-nook-widget-title',
-          text: translate(titleKey),
-        }),
-      );
-      const summaryText =
-        options.getWidgetSummary?.(widgetId) ?? (mounted ? translate('Active') : '');
-      card.add_child?.(
-        new LabelCtor({
-          style_class: 'nasu-nook-widget-summary',
-          text: summaryText,
-        }),
-      );
-      return card;
-    };
-
-    const connectBodyButton = (button: GjsActorLike, handler: () => void): void => {
-      if (typeof button.connect !== 'function') {
-        return;
+    const computeBodyStructuralKey = (): string => {
+      const langSig = `${translate('Nook')}|${translate('Timer')}|${translate('CPU')}`;
+      if (currentMode === 'nook' && isEditMode) {
+        const itemsSig = state.nook.grid.items
+          .map((item) => `${item.id}:${item.visible ? 1 : 0}:${item.mounted ? 1 : 0}`)
+          .join(',');
+        return `edit|${panelWidth}|${langSig}|${state.nook.grid.draggingId ?? ''}|${itemsSig}`;
       }
-      const stop = modules.Clutter?.EVENT_STOP ?? true;
-      const propagate = modules.Clutter?.EVENT_PROPAGATE ?? false;
-      let handledByPress = false;
-      panel.bodySignals.push({
-        actor: button,
-        id: button.connect('notify::pressed', () => {
-          const isPressed = (button as { readonly pressed?: boolean }).pressed === true;
-          if (!isPressed || handledByPress) {
-            return;
+
+      const activeIds =
+        currentMode === 'nook'
+          ? resolveCompactNookColumnIds(enabledItems.map((item) => item.id))
+          : getDedicatedTabWidgetIds(currentMode);
+
+      const parts: string[] = [
+        currentMode,
+        String(panelWidth),
+        langSig,
+        activeIds.join(','),
+        options.widgetProvider ? 'rich' : 'fallback',
+      ];
+
+      if (!options.widgetProvider) {
+        for (const wid of activeIds) {
+          const item = state.nook.grid.items.find((entry) => entry.id === wid);
+          parts.push(`${wid}:${item?.mounted ? 1 : 0}:${options.getWidgetSummary?.(wid) ?? ''}`);
+        }
+        return parts.join('#');
+      }
+
+      for (const wid of activeIds) {
+        if (wid === 'media' || wid === 'lyrics') {
+          const m = options.widgetProvider.getMediaView();
+          if (!m) {
+            parts.push(`${wid}:null`);
+          } else {
+            const playersSig = (m.players ?? [])
+              .map(
+                (p) =>
+                  `${p.playerId}:${p.identity}:${p.isSelected ? 1 : 0}:${p.isPlaying ? 1 : 0}`,
+              )
+              .join(',');
+            const lyricsShape =
+              (m.lyricsLines?.length ?? 0) > 0 || m.lyricsActiveLine !== null
+                ? `s:${m.lyricsLines?.length ?? 1}`
+                : m.lyricsPlainText
+                  ? `p:${m.lyricsPlainText.length}`
+                  : 'e';
+            parts.push(
+              `${wid}:${m.hasTrack ? 1 : 0}|${m.title}|${m.artist}|${m.artUrl ?? ''}|${m.playbackStatus}|${m.canControl ? 1 : 0}|${playersSig}|${m.lyricsOpen ? 1 : 0}|${m.lyricsExpanded ? 1 : 0}|${m.lyricsLoading ? 1 : 0}|${lyricsShape}|${m.lyricsEmptyLabel}`,
+            );
           }
-          handledByPress = true;
-          handler();
-        }),
-      });
-      panel.bodySignals.push({
-        actor: button,
-        id: button.connect('button-press-event', (_actor, rawEvent) => {
-          const event = rawEvent as { readonly get_button?: () => number } | null | undefined;
-          const btn = event?.get_button?.();
-          if (typeof btn === 'number' && btn !== 1) {
-            return propagate;
+        } else if (wid === 'pulse') {
+          const p = options.widgetProvider.getPulseView();
+          if (!p) {
+            parts.push('pulse:null');
+          } else {
+            parts.push(
+              `pulse:${p.viewMode}|${p.cards.map((c) => c.id).join(',')}|${p.rings.map((r) => r.id).join(',')}|${p.listRows.map((r) => r.id).join(',')}`,
+            );
           }
-          if (handledByPress) {
-            return stop;
+        } else if (wid === 'timer') {
+          const t = options.widgetProvider.getTimerView();
+          if (!t) {
+            parts.push('timer:null');
+          } else {
+            parts.push(
+              `timer:${t.mode}|${t.phase ?? 'work'}|${t.status}|${t.canStart ? 1 : 0}|${t.canPause ? 1 : 0}|${t.canResume ? 1 : 0}|${t.canReset ? 1 : 0}|${t.canSkipPhase ? 1 : 0}`,
+            );
           }
-          handledByPress = true;
-          handler();
-          return stop;
-        }),
-      });
-      panel.bodySignals.push({
-        actor: button,
-        id: button.connect('clicked', () => {
-          if (handledByPress) {
-            handledByPress = false;
-            return;
+        } else if (wid === 'volume-mixer') {
+          const mx = options.widgetProvider.getVolumeMixerView();
+          if (!mx) {
+            parts.push('mixer:null');
+          } else {
+            const sSig = mx.streams
+              .map((s) => `${s.id}:${s.appName}:${s.percent}:${s.muted ? 1 : 0}`)
+              .join(',');
+            const oSig = mx.outputs
+              .map((o) => `${o.id}:${o.description}:${o.isDefault ? 1 : 0}`)
+              .join(',');
+            parts.push(`mixer:${sSig}|${oSig}`);
           }
-          handler();
-        }),
-      });
+        } else if (wid === 'downloads') {
+          const ft = options.widgetProvider.getFileTrayView();
+          if (!ft) {
+            parts.push('tray:null');
+          } else {
+            const tSig = ft.trayItems.map((i) => `${i.id}:${i.name}`).join(',');
+            const dSig = ft.downloads
+              .map((d) => `${d.id}:${d.fileName}:${d.statusLabel}:${d.progressLabel}`)
+              .join(',');
+            parts.push(`tray:${ft.isDragOver ? 1 : 0}|${tSig}|${dSig}`);
+          }
+        } else if (wid === 'bluetooth') {
+          const bt = options.widgetProvider.getBluetoothView();
+          if (!bt) {
+            parts.push('bt:null');
+          } else {
+            const bSig = bt.devices
+              .map(
+                (d) =>
+                  `${d.address}:${d.name}:${d.connected ? 1 : 0}:${d.batteryPercent ?? ''}:${d.busy ? 1 : 0}`,
+              )
+              .join(',');
+            parts.push(`bt:${bSig}`);
+          }
+        }
+      }
+
+      return parts.join('#');
     };
 
-    if (currentMode === 'nook' && isEditMode) {
-      // WP-7: Direct Nook Edit Mode (red remove badges, left/right reorder buttons, dashed + Add slots)
-      for (let i = 0; i < enabledItems.length; i += 3) {
-        const chunk = enabledItems.slice(i, i + 3);
-        const row = new modules.St.BoxLayout({
-          style_class: 'nasu-nook-grid-row',
-          orientation: horizontalOrientation,
+    const nextStructuralKey = computeBodyStructuralKey();
+    const canUpdateInPlace =
+      panel.bodyStructuralKey === nextStructuralKey &&
+      panel.mountedCards.length > 0 &&
+      Boolean(options.widgetProvider);
+
+    if (canUpdateInPlace && options.widgetProvider) {
+      for (const mountedCard of panel.mountedCards) {
+        mountedCard.update(options.widgetProvider);
+      }
+    } else {
+      disconnectSignals(panel.bodySignals);
+      panel.gridBox.remove_all_children?.();
+      panel.mountedCards = [];
+      panel.bodyStructuralKey = nextStructuralKey;
+
+      const buildFallbackCard = (
+        titleKey: string,
+        widgetId: string,
+        mounted: boolean,
+        cardClasses: readonly string[],
+      ): GjsActorLike => {
+        const card = new modules.St.BoxLayout({
+          style_class: cardClasses.join(' '),
+          orientation: verticalOrientation,
           x_expand: true,
           can_focus: false,
         });
-        for (const item of chunk) {
-          const idx = enabledItems.indexOf(item);
-          const editCard = new modules.St.BoxLayout({
-            style_class:
-              state.nook.grid.draggingId === item.id
-                ? 'nasu-nook-edit-card nasu-nook-widget-card--dragging'
-                : 'nasu-nook-edit-card',
-            orientation: verticalOrientation,
-            x_expand: true,
-            can_focus: false,
-          });
-          const topBar = new modules.St.BoxLayout({
-            style_class: 'nasu-edit-card-top',
+        card.add_child?.(
+          new LabelCtor({
+            style_class: 'nasu-nook-widget-title',
+            text: translate(titleKey),
+          }),
+        );
+        const summaryText =
+          options.getWidgetSummary?.(widgetId) ?? (mounted ? translate('Active') : '');
+        card.add_child?.(
+          new LabelCtor({
+            style_class: 'nasu-nook-widget-summary',
+            text: summaryText,
+          }),
+        );
+        return card;
+      };
+
+      const connectBodyButton = (button: GjsActorLike, handler: () => void): void => {
+        if (typeof button.connect !== 'function') {
+          return;
+        }
+        const stop = modules.Clutter?.EVENT_STOP ?? true;
+        const propagate = modules.Clutter?.EVENT_PROPAGATE ?? false;
+        let handledByPress = false;
+        panel.bodySignals.push({
+          actor: button,
+          id: button.connect('notify::pressed', () => {
+            const isPressed = (button as { readonly pressed?: boolean }).pressed === true;
+            if (!isPressed || handledByPress) {
+              return;
+            }
+            handledByPress = true;
+            handler();
+          }),
+        });
+        panel.bodySignals.push({
+          actor: button,
+          id: button.connect('button-press-event', (_actor, rawEvent) => {
+            const event = rawEvent as { readonly get_button?: () => number } | null | undefined;
+            const btn = event?.get_button?.();
+            if (typeof btn === 'number' && btn !== 1) {
+              return propagate;
+            }
+            if (handledByPress) {
+              return stop;
+            }
+            handledByPress = true;
+            handler();
+            return stop;
+          }),
+        });
+        panel.bodySignals.push({
+          actor: button,
+          id: button.connect('clicked', () => {
+            if (handledByPress) {
+              handledByPress = false;
+              return;
+            }
+            handler();
+          }),
+        });
+      };
+
+      if (currentMode === 'nook' && isEditMode) {
+        // WP-7: Direct Nook Edit Mode (red remove badges, left/right reorder buttons, dashed + Add slots)
+        for (let i = 0; i < enabledItems.length; i += 3) {
+          const chunk = enabledItems.slice(i, i + 3);
+          const row = new modules.St.BoxLayout({
+            style_class: 'nasu-nook-grid-row',
             orientation: horizontalOrientation,
             x_expand: true,
             can_focus: false,
-            ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
           });
-          const titleLabel = new LabelCtor({
-            style_class: 'nasu-nook-widget-title',
-            text: `#${idx + 1} ${translate(item.titleKey)}`,
-            x_expand: true,
-          });
-          topBar.add_child?.(titleLabel);
-
-          if (ButtonCtor && options.onToggleWidgetVisible) {
-            const removeBtn = new ButtonCtor({
-              style_class: 'nasu-edit-remove-btn',
-              label: '−',
-              reactive: true,
-              track_hover: true,
+          for (const item of chunk) {
+            const idx = enabledItems.indexOf(item);
+            const editCard = new modules.St.BoxLayout({
+              style_class:
+                state.nook.grid.draggingId === item.id
+                  ? 'nasu-nook-edit-card nasu-nook-widget-card--dragging'
+                  : 'nasu-nook-edit-card',
+              orientation: verticalOrientation,
+              x_expand: true,
               can_focus: false,
-              accessible_name: translate('Remove'),
             });
-            const toggleFn = options.onToggleWidgetVisible;
-            const widgetId = item.id;
-            connectBodyButton(removeBtn, () => {
-              toggleFn(widgetId);
-            });
-            topBar.add_child?.(removeBtn);
-          }
-          editCard.add_child?.(topBar);
-
-          if (ButtonCtor && options.onReorderWidget) {
-            const controls = new modules.St.BoxLayout({
-              style_class: 'nasu-edit-card-controls',
+            const topBar = new modules.St.BoxLayout({
+              style_class: 'nasu-edit-card-top',
               orientation: horizontalOrientation,
+              x_expand: true,
               can_focus: false,
+              ...(alignCenter !== undefined ? { y_align: alignCenter } : {}),
             });
-            const reorderFn = options.onReorderWidget;
-            const widgetId = item.id;
-            const leftBtn = new ButtonCtor({
-              style_class: 'nasu-mini-btn nasu-edit-move-btn',
-              label: '◀',
-              reactive: idx > 0,
-              track_hover: true,
-              can_focus: false,
-              accessible_name: translate('Move left'),
-            });
-            if (idx > 0) {
-              connectBodyButton(leftBtn, () => {
-                reorderFn(widgetId, idx - 1);
-              });
-            }
-            const rightBtn = new ButtonCtor({
-              style_class: 'nasu-mini-btn nasu-edit-move-btn',
-              label: '▶',
-              reactive: idx < enabledItems.length - 1,
-              track_hover: true,
-              can_focus: false,
-              accessible_name: translate('Move right'),
-            });
-            if (idx < enabledItems.length - 1) {
-              connectBodyButton(rightBtn, () => {
-                reorderFn(widgetId, idx + 1);
-              });
-            }
-            controls.add_child?.(leftBtn);
-            controls.add_child?.(rightBtn);
-            editCard.add_child?.(controls);
-          }
-          row.add_child?.(editCard);
-        }
-        panel.gridBox.add_child?.(row);
-      }
-
-      if (hiddenItems.length > 0) {
-        const addRow = new modules.St.BoxLayout({
-          style_class: 'nasu-edit-add-row',
-          orientation: horizontalOrientation,
-          x_expand: true,
-          can_focus: false,
-        });
-        for (const hidden of hiddenItems) {
-          const labelText = `${translate('+ Add')} ${translate(hidden.titleKey)}`;
-          if (ButtonCtor && options.onToggleWidgetVisible) {
-            const addBtn = new ButtonCtor({
-              style_class: 'nasu-edit-add-slot',
-              label: labelText,
-              reactive: true,
-              track_hover: true,
-              can_focus: false,
+            const titleLabel = new LabelCtor({
+              style_class: 'nasu-nook-widget-title',
+              text: `#${idx + 1} ${translate(item.titleKey)}`,
               x_expand: true,
             });
-            const toggleFn = options.onToggleWidgetVisible;
-            const widgetId = hidden.id;
-            connectBodyButton(addBtn, () => {
-              toggleFn(widgetId);
-            });
-            addRow.add_child?.(addBtn);
-          } else {
-            addRow.add_child?.(
-              new LabelCtor({
-                style_class: 'nasu-edit-add-slot',
-                text: labelText,
-              }),
-            );
+            topBar.add_child?.(titleLabel);
+
+            if (ButtonCtor && options.onToggleWidgetVisible) {
+              const removeBtn = new ButtonCtor({
+                style_class: 'nasu-edit-remove-btn',
+                label: '−',
+                reactive: true,
+                track_hover: true,
+                can_focus: false,
+                accessible_name: translate('Remove'),
+              });
+              const toggleFn = options.onToggleWidgetVisible;
+              const widgetId = item.id;
+              connectBodyButton(removeBtn, () => {
+                toggleFn(widgetId);
+              });
+              topBar.add_child?.(removeBtn);
+            }
+            editCard.add_child?.(topBar);
+
+            if (ButtonCtor && options.onReorderWidget) {
+              const controls = new modules.St.BoxLayout({
+                style_class: 'nasu-edit-card-controls',
+                orientation: horizontalOrientation,
+                can_focus: false,
+              });
+              const reorderFn = options.onReorderWidget;
+              const widgetId = item.id;
+              const leftBtn = new ButtonCtor({
+                style_class: 'nasu-mini-btn nasu-edit-move-btn',
+                label: '◀',
+                reactive: idx > 0,
+                track_hover: true,
+                can_focus: false,
+                accessible_name: translate('Move left'),
+              });
+              if (idx > 0) {
+                connectBodyButton(leftBtn, () => {
+                  reorderFn(widgetId, idx - 1);
+                });
+              }
+              const rightBtn = new ButtonCtor({
+                style_class: 'nasu-mini-btn nasu-edit-move-btn',
+                label: '▶',
+                reactive: idx < enabledItems.length - 1,
+                track_hover: true,
+                can_focus: false,
+                accessible_name: translate('Move right'),
+              });
+              if (idx < enabledItems.length - 1) {
+                connectBodyButton(rightBtn, () => {
+                  reorderFn(widgetId, idx + 1);
+                });
+              }
+              controls.add_child?.(leftBtn);
+              controls.add_child?.(rightBtn);
+              editCard.add_child?.(controls);
+            }
+            row.add_child?.(editCard);
           }
+          panel.gridBox.add_child?.(row);
         }
-        panel.gridBox.add_child?.(addRow);
-      }
-    } else if (currentMode === 'nook') {
-      // WP-1: Compact 1-row 3-column weighted Island layout (Media+FFT | Pulse | Timer) with VDividers
-      const renderEnv = {
-        modules,
-        translate,
-        signals: panel.bodySignals,
-        expanded: false,
-      };
-      const columnIds = resolveCompactNookColumnIds(enabledItems.map((item) => item.id));
-      const row = new modules.St.BoxLayout({
-        style_class: 'nasu-nook-grid-row nasu-nook-compact-row',
-        orientation: horizontalOrientation,
-        x_expand: true,
-        y_expand: true,
-        can_focus: false,
-      });
 
-      const innerWidth = Math.max(300, panelWidth - 28 - Math.max(0, columnIds.length - 1) * 15);
-      const totalWeight = columnIds.reduce(
-        (acc, id) => acc + (COMPACT_NOOK_COLUMN_WEIGHTS[id] ?? 1.0),
-        0,
-      );
-
-      for (let i = 0; i < columnIds.length; i += 1) {
-        const widgetId = columnIds[i];
-        if (!widgetId) {
-          continue;
-        }
-        if (i > 0) {
-          const divider = new modules.St.BoxLayout({
-            style_class: 'nasu-nook-vdivider',
-            y_expand: true,
+        if (hiddenItems.length > 0) {
+          const addRow = new modules.St.BoxLayout({
+            style_class: 'nasu-edit-add-row',
+            orientation: horizontalOrientation,
+            x_expand: true,
             can_focus: false,
           });
-          safeSetSize(divider, 1, 132);
-          row.add_child?.(divider);
+          for (const hidden of hiddenItems) {
+            const labelText = `${translate('+ Add')} ${translate(hidden.titleKey)}`;
+            if (ButtonCtor && options.onToggleWidgetVisible) {
+              const addBtn = new ButtonCtor({
+                style_class: 'nasu-edit-add-slot',
+                label: labelText,
+                reactive: true,
+                track_hover: true,
+                can_focus: false,
+                x_expand: true,
+              });
+              const toggleFn = options.onToggleWidgetVisible;
+              const widgetId = hidden.id;
+              connectBodyButton(addBtn, () => {
+                toggleFn(widgetId);
+              });
+              addRow.add_child?.(addBtn);
+            } else {
+              addRow.add_child?.(
+                new LabelCtor({
+                  style_class: 'nasu-edit-add-slot',
+                  text: labelText,
+                }),
+              );
+            }
+          }
+          panel.gridBox.add_child?.(addRow);
         }
+      } else if (currentMode === 'nook') {
+        // WP-1: Compact 1-row 3-column weighted Island layout (Media+FFT | Pulse | Timer) with VDividers
+        const renderEnv = {
+          modules,
+          translate,
+          signals: panel.bodySignals,
+          expanded: false,
+        };
+        const columnIds = resolveCompactNookColumnIds(enabledItems.map((item) => item.id));
+        const row = new modules.St.BoxLayout({
+          style_class: 'nasu-nook-grid-row nasu-nook-compact-row',
+          orientation: horizontalOrientation,
+          x_expand: true,
+          y_expand: true,
+          can_focus: false,
+        });
 
-        const item = state.nook.grid.items.find((entry) => entry.id === widgetId);
-        const cardClasses = [
-          'nasu-nook-widget-card',
-          'nasu-nook-widget-card--compact',
-          `nasu-nook-col--${widgetId}`,
-        ];
-        const richCard = options.widgetProvider
-          ? buildInteractiveWidgetCard(renderEnv, options.widgetProvider, widgetId, cardClasses)
-          : null;
-        const card =
-          richCard ??
-          buildFallbackCard(
-            item?.titleKey ?? widgetId,
-            widgetId,
-            item?.mounted ?? false,
-            cardClasses,
-          );
-        const weight = COMPACT_NOOK_COLUMN_WEIGHTS[widgetId] ?? 1.0;
-        const colWidth = Math.max(110, Math.floor((innerWidth * weight) / Math.max(0.1, totalWeight)));
-        card.style = `${card.style ? `${card.style} ` : ''}width: ${colWidth}px;`;
-        row.add_child?.(card);
-      }
+        const innerWidth = Math.max(300, panelWidth - 28 - Math.max(0, columnIds.length - 1) * 15);
+        const totalWeight = columnIds.reduce(
+          (acc, id) => acc + (COMPACT_NOOK_COLUMN_WEIGHTS[id] ?? 1.0),
+          0,
+        );
 
-      panel.gridBox.add_child?.(row);
-    } else {
-      const dedicatedIds = getDedicatedTabWidgetIds(currentMode);
-      const renderEnv = {
-        modules,
-        translate,
-        signals: panel.bodySignals,
-        expanded: true,
-      };
-      for (const widgetId of dedicatedIds) {
-        const cardClasses = ['nasu-nook-widget-card', 'nasu-nook-widget-card--expanded'];
-        const richCard = options.widgetProvider
-          ? buildInteractiveWidgetCard(renderEnv, options.widgetProvider, widgetId, cardClasses)
-          : null;
-        if (richCard) {
-          panel.gridBox.add_child?.(richCard);
-        } else {
+        for (let i = 0; i < columnIds.length; i += 1) {
+          const widgetId = columnIds[i];
+          if (!widgetId) {
+            continue;
+          }
+          if (i > 0) {
+            const divider = new modules.St.BoxLayout({
+              style_class: 'nasu-nook-vdivider',
+              y_expand: true,
+              can_focus: false,
+            });
+            safeSetSize(divider, 1, 132);
+            row.add_child?.(divider);
+          }
+
           const item = state.nook.grid.items.find((entry) => entry.id === widgetId);
-          panel.gridBox.add_child?.(
+          const cardClasses = [
+            'nasu-nook-widget-card',
+            'nasu-nook-widget-card--compact',
+            `nasu-nook-col--${widgetId}`,
+          ];
+          const richHandle = options.widgetProvider
+            ? createInteractiveWidgetCard(renderEnv, options.widgetProvider, widgetId, cardClasses)
+            : null;
+          if (richHandle) {
+            panel.mountedCards.push(richHandle);
+          }
+          const card =
+            richHandle?.actor ??
             buildFallbackCard(
               item?.titleKey ?? widgetId,
               widgetId,
               item?.mounted ?? false,
               cardClasses,
-            ),
+            );
+          const weight = COMPACT_NOOK_COLUMN_WEIGHTS[widgetId] ?? 1.0;
+          const colWidth = Math.max(
+            110,
+            Math.floor((innerWidth * weight) / Math.max(0.1, totalWeight)),
           );
+          card.style = `${card.style ? `${card.style} ` : ''}width: ${colWidth}px;`;
+          row.add_child?.(card);
+        }
+
+        panel.gridBox.add_child?.(row);
+      } else {
+        const dedicatedIds = getDedicatedTabWidgetIds(currentMode);
+        const renderEnv = {
+          modules,
+          translate,
+          signals: panel.bodySignals,
+          expanded: true,
+        };
+        for (const widgetId of dedicatedIds) {
+          const cardClasses = ['nasu-nook-widget-card', 'nasu-nook-widget-card--expanded'];
+          const richHandle = options.widgetProvider
+            ? createInteractiveWidgetCard(renderEnv, options.widgetProvider, widgetId, cardClasses)
+            : null;
+          if (richHandle) {
+            panel.mountedCards.push(richHandle);
+            panel.gridBox.add_child?.(richHandle.actor);
+          } else {
+            const item = state.nook.grid.items.find((entry) => entry.id === widgetId);
+            panel.gridBox.add_child?.(
+              buildFallbackCard(
+                item?.titleKey ?? widgetId,
+                widgetId,
+                item?.mounted ?? false,
+                cardClasses,
+              ),
+            );
+          }
         }
       }
     }

@@ -641,6 +641,24 @@
   font-weight: 600;
 }
 
+.nasu-card-badge--focus {
+  background-color: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #f59e0b;
+}
+
+.nasu-card-badge--rest {
+  background-color: rgba(74, 222, 128, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  color: #4ade80;
+}
+
+.nasu-card-badge--done {
+  background-color: rgba(74, 222, 128, 0.22);
+  border: 1px solid rgba(74, 222, 128, 0.56);
+  color: #86efac;
+}
+
 .nasu-nook-widget-summary {
   color: rgba(255, 255, 255, 0.62);
   font-size: 11px;
@@ -660,7 +678,11 @@
 }
 
 .nasu-media-meta-col {
-  spacing: 2px;
+  spacing: 3px;
+}
+
+.nasu-media-title-row {
+  spacing: 6px;
 }
 
 .nasu-media-cover {
@@ -671,6 +693,12 @@
 
 .nasu-media-cover--image {
   border-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(20, 22, 28, 0.85);
+}
+
+.nasu-media-cover-icon {
+  padding: 0;
+  margin: 0;
 }
 
 .nasu-media-cover--vinyl {
@@ -683,9 +711,51 @@
   font-weight: 700;
 }
 
+.nasu-media-title--expanded {
+  font-size: 15px;
+  font-weight: 700;
+}
+
 .nasu-media-artist {
-  color: rgba(255, 255, 255, 0.64);
-  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 10.5px;
+}
+
+.nasu-media-artist--expanded {
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.nasu-media-players-row {
+  spacing: 6px;
+  padding-top: 2px;
+}
+
+.nasu-player-chip {
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 2px 9px;
+  color: rgba(244, 246, 250, 0.78);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.nasu-player-chip:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.nasu-player-chip--active {
+  background-color: rgba(244, 244, 245, 0.90);
+  border-color: #ffffff;
+  color: #111216;
+}
+
+.nasu-media-output-btn {
+  padding: 2px 8px;
 }
 
 .nasu-media-controls {
@@ -694,7 +764,7 @@
 }
 
 .nasu-media-scrubber {
-  padding: 3px 0;
+  padding: 4px 0;
 }
 
 .nasu-media-progress-track {
@@ -703,7 +773,8 @@
   background-color: rgba(255, 255, 255, 0.18);
 }
 
-.nasu-media-scrubber:hover .nasu-media-progress-track {
+.nasu-media-scrubber:hover .nasu-media-progress-track,
+.nasu-media-scrubber--hover .nasu-media-progress-track {
   height: 8px;
 }
 
@@ -713,17 +784,18 @@
   background-color: #f4f4f5;
 }
 
-.nasu-media-scrubber:hover .nasu-media-progress-fill {
+.nasu-media-scrubber:hover .nasu-media-progress-fill,
+.nasu-media-scrubber--hover .nasu-media-progress-fill {
   height: 8px;
 }
 
 .nasu-lyrics-toggle-btn {
   background-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  padding: 3px 8px;
+  border-radius: 7px;
+  padding: 1px 6px;
   color: rgba(244, 246, 250, 0.86);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
@@ -743,6 +815,45 @@
   background-color: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
+}
+
+.nasu-lyrics-pane--expanded {
+  spacing: 6px;
+}
+
+.nasu-lyrics-header {
+  spacing: 6px;
+}
+
+.nasu-lyrics-expand-btn {
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 7px;
+  color: rgba(244, 246, 250, 0.80);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.nasu-lyrics-expand-btn:hover,
+.nasu-lyrics-expand-btn--active {
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.nasu-lyrics-loading {
+  color: rgba(244, 244, 245, 0.72);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.nasu-lyrics-list {
+  spacing: 5px;
+}
+
+.nasu-lyrics-scroll {
+  padding: 0;
 }
 
 .nasu-lyrics-prev {
@@ -780,6 +891,39 @@
 }
 
 /* WP-3: System Pulse Cairo (cards / rings / list) */
+.nasu-pulse-metric-card {
+  spacing: 2px;
+}
+
+.nasu-pulse-metric-card--expanded {
+  spacing: 4px;
+  padding: 4px 6px;
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+}
+
+.nasu-pulse-metric-head {
+  spacing: 6px;
+}
+
+.nasu-pulse-metric-label {
+  color: rgba(244, 246, 250, 0.74);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.nasu-pulse-metric-value {
+  color: rgba(255, 255, 255, 0.96);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.nasu-pulse-metric-value--large {
+  font-size: 16px;
+  font-weight: 700;
+}
+
 .nasu-pulse-sparkline {
   background-color: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -866,6 +1010,18 @@
   border-radius: 8px;
 }
 
+.nasu-timer-ruler--focus {
+  border-color: rgba(245, 158, 11, 0.24);
+}
+
+.nasu-timer-ruler--rest {
+  border-color: rgba(74, 222, 128, 0.24);
+}
+
+.nasu-timer-readout-row {
+  spacing: 8px;
+}
+
 .nasu-timer-readout {
   color: rgba(255, 255, 255, 0.96);
   font-size: 20px;
@@ -874,6 +1030,59 @@
 
 .nasu-timer-readout--large {
   font-size: 28px;
+}
+
+.nasu-timer-readout--focus {
+  color: #fde68a;
+}
+
+.nasu-timer-readout--rest {
+  color: #86efac;
+}
+
+.nasu-timer-readout--done {
+  color: #4ade80;
+}
+
+.nasu-timer-done-banner {
+  background-color: rgba(74, 222, 128, 0.18);
+  border: 1px solid rgba(74, 222, 128, 0.48);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: #86efac;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.nasu-timer-progress-track {
+  height: 3px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.nasu-timer-progress-fill {
+  height: 3px;
+  border-radius: 999px;
+  background-color: #f59e0b;
+}
+
+.nasu-timer-progress-fill--focus {
+  background-color: #f59e0b;
+}
+
+.nasu-timer-progress-fill--rest,
+.nasu-timer-progress-fill--done {
+  background-color: #4ade80;
+}
+
+.nasu-chip-btn--focus {
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #fde68a;
+}
+
+.nasu-chip-btn--rest {
+  border-color: rgba(74, 222, 128, 0.48);
+  color: #86efac;
 }
 
 /* Shared Interactive Controls */
