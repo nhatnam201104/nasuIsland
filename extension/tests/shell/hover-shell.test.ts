@@ -300,3 +300,181 @@ test('GjsShellSurfaceAdapter: creates, updates, removes chrome actors cleanly on
   assert.equal(destroyedActors.length, 2);
   assert.deepEqual(adapter.getMountedConnectors(), []);
 });
+
+test('Slide-below mode: shifts primary barY, nookY & hoverZone below Main.panel while keeping secondary monitor and other modes at monitor.y', () => {
+  const primary = DEFAULT_DUAL_MONITORS[0]!;
+  const secondary = DEFAULT_DUAL_MONITORS[1]!;
+
+  const slideBelowSettings = {
+    ...DEFAULT_SETTINGS_SNAPSHOT,
+    topBarMode: 'slide-below' as const,
+  };
+  const seamlessSettings = {
+    ...DEFAULT_SETTINGS_SNAPSHOT,
+    topBarMode: 'seamless-full-width' as const,
+  };
+  const autoHideSettings = {
+    ...DEFAULT_SETTINGS_SNAPSHOT,
+    topBarMode: 'auto-hide' as const,
+  };
+
+  // Primary monitor shifts down by panelHeight (32px); secondary monitor has no stock panel so stays at monitor.y.
+  const primarySlide = computeMonitorShellLayout(primary, slideBelowSettings, 'idle', false, 32);
+  const secondarySlide = computeMonitorShellLayout(secondary, slideBelowSettings, 'idle', false, 32);
+  assert.equal(primarySlide.barBounds.y, primary.y + 32);
+  assert.equal(primarySlide.leftSlot.bounds.y, primary.y + 32);
+  assert.equal(primarySlide.centerSlot.bounds.y, primary.y + 32);
+  assert.equal(primarySlide.rightSlot.bounds.y, primary.y + 32);
+  assert.equal(secondarySlide.barBounds.y, secondary.y);
+
+  // Hover zone on primary follows barY (32..64), NOT GNOME Main.panel (0..31); secondary stays at 0..32.
+  assert.equal(
+    classifyPointerZone(960, 12, DEFAULT_DUAL_MONITORS, slideBelowSettings, SEAMLESS_TOP_BAR_HEIGHT_PX, 32).zone,
+    'outside',
+  );
+  assert.equal(
+    classifyPointerZone(960, 44, DEFAULT_DUAL_MONITORS, slideBelowSettings, SEAMLESS_TOP_BAR_HEIGHT_PX, 32).zone,
+    'center',
+  );
+  assert.equal(
+    classifyPointerZone(1920 + 960, 12, DEFAULT_DUAL_MONITORS, slideBelowSettings, SEAMLESS_TOP_BAR_HEIGHT_PX, 32).zone,
+    'center',
+  );
+
+  // Seamless-full-width and auto-hide always remain at monitor.y even when panelHeight=32 is reported.
+  assert.equal(
+    computeMonitorShellLayout(primary, seamlessSettings, 'idle', false, 32).barBounds.y,
+    primary.y,
+  );
+  assert.equal(
+    computeMonitorShellLayout(primary, autoHideSettings, 'idle', true, 32).barBounds.y,
+    primary.y,
+  );
+
+  // Verify GJS surface adapter renders Nook panel below shifted bar (nookY >= barY + barHeight) and uses St-18 orientation (no deprecated vertical: true).
+  const createdBoxParams: Record<string, unknown>[] = [];
+  const chromeActors = new Set<GjsActorLike>();
+
+  class RichFakeActor implements GjsActorLike {
+    public style_class = '';
+    public visible = true;
+    public text?: string;
+    public reactive?: boolean;
+    public can_focus?: boolean;
+    public x = 0;
+    public y = 0;
+    public width = 0;
+    public height = 0;
+    public readonly children: GjsActorLike[] = [];
+
+    public constructor(params?: Record<string, unknown>) {
+      if (params) {
+        createdBoxParams.push(params);
+        if (typeof params['style_class'] === 'string') {
+          this.style_class = params['style_class'];
+        }
+      }
+    }
+    public set_position(x: number, y: number): void {
+      this.x = x;
+      this.y = y;
+    }
+    public set_size(width: number, height: number): void {
+      this.width = width;
+      this.height = height;
+    }
+    public add_child(child: GjsActorLike): void {
+      this.children.push(child);
+    }
+    public remove_all_children(): void {
+      this.children.length = 0;
+    }
+    public destroy(): void {
+      // No-op.
+    }
+  }
+
+  const reportedNookBoundsHistory: { readonly y: number }[] = [];
+  const gjsModules: GjsShellRuntimeModules = {
+    St: { BoxLayout: RichFakeActor, Label: RichFakeActor, Button: RichFakeActor },
+    Clutter: { Orientation: { HORIZONTAL: 0, VERTICAL: 1 } },
+    Main: {
+      layoutManager: {
+        primaryIndex: 0,
+        panelBox: { height: 32 },
+        monitors: [
+          { index: 0, connector: 'eDP-1', x: 0, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+          { index: 1, connector: 'DP-2', x: 1920, y: 0, width: 1920, height: 1080, geometry_scale: 1 },
+        ],
+        addChrome(actor: GjsActorLike): void {
+          chromeActors.add(actor);
+        },
+        removeChrome(actor: GjsActorLike): void {
+          chromeActors.delete(actor);
+        },
+      },
+    },
+  };
+
+  const adapter = createGjsShellSurfaceAdapter(gjsModules, {
+    onNookBoundsChange: (bounds) => {
+      if (bounds) {
+        reportedNookBoundsHistory.push(bounds);
+      }
+    },
+  });
+  assert.equal(adapter.getTopPanelHeight?.(), 32);
+
+  adapter.render({
+    mode: 'nook',
+    monitors: [primarySlide, secondarySlide],
+    hover: {
+      zone: 'center',
+      activeMonitor: 'eDP-1',
+      seamlessBarRevealed: true,
+      centerDwellPending: false,
+      nookExpandedByHover: true,
+    },
+    nook: {
+      router: { mode: 'nook', isOpen: true, lastOpenMode: 'nook' },
+      grid: {
+        editMode: false,
+        columns: 2,
+        items: [
+          {
+            id: 'media',
+            titleKey: 'Media',
+            order: 0,
+            row: 0,
+            col: 0,
+            visible: true,
+            registered: true,
+            mounted: true,
+          },
+        ],
+        enabledIds: ['media'],
+        draggingId: null,
+      },
+    },
+    activities: { enabled: true, active: null, queue: [] },
+    hud: { ready: true, visible: false, active: null, osdIntercepted: false },
+    ipcConnected: true,
+  });
+
+  const reportedNookBounds = reportedNookBoundsHistory.at(-1);
+  assert.ok(reportedNookBounds);
+  assert.ok(
+    reportedNookBounds.y >= primarySlide.barBounds.y + primarySlide.barBounds.height,
+    `Expected nookY (${reportedNookBounds.y}) >= barY + barHeight (${primarySlide.barBounds.y + primarySlide.barBounds.height})`,
+  );
+
+  // St-18 hardening: zero deprecated `vertical` property passed, vertical BoxLayouts use orientation: 1.
+  assert.equal(
+    createdBoxParams.some((p) => Object.prototype.hasOwnProperty.call(p, 'vertical')),
+    false,
+  );
+  const verticalBoxes = createdBoxParams.filter((p) => p['orientation'] === 1);
+  assert.equal(verticalBoxes.length, 3);
+
+  adapter.dispose();
+});

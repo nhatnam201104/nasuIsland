@@ -3,6 +3,8 @@ import type { Disposable, LifecycleScope, SignalTarget } from '../core/lifecycle
 import type { OsdWindowManagerLike } from '../hud/index.js';
 import {
   createGjsShellSurfaceAdapter,
+  SEAMLESS_TOP_BAR_HEIGHT_PX,
+  type GjsClutterOrientationLike,
   type GjsLayoutManagerLike,
   type GjsShellRuntimeModules,
   type SeamlessBarSlotLayout,
@@ -43,6 +45,7 @@ export interface GnomeClutterLike {
     readonly KEY_PRESS?: number;
     readonly BUTTON_PRESS?: number;
   };
+  readonly Orientation?: GjsClutterOrientationLike;
   readonly KEY_Escape?: number;
   readonly EVENT_STOP?: boolean;
   readonly EVENT_PROPAGATE?: boolean;
@@ -66,8 +69,28 @@ export interface GnomeShellLike {
   };
 }
 
+export interface GnomePhysicalMonitorLike {
+  get_connector?(): string | null;
+}
+
+export interface GnomeLogicalMonitorLike {
+  get_number?(): number;
+  get_monitors?(): readonly GnomePhysicalMonitorLike[];
+}
+
+export interface GnomeMonitorManagerLike {
+  get_logical_monitors?(): readonly GnomeLogicalMonitorLike[];
+  get_monitors?(): readonly GnomePhysicalMonitorLike[];
+  get_monitor_for_connector?(connector: string): number;
+}
+
+export interface GnomeBackendLike {
+  get_monitor_manager?(): GnomeMonitorManagerLike | null;
+}
+
 export interface GnomeGlobalLike {
   readonly stage?: SignalTarget | null;
+  readonly backend?: GnomeBackendLike | null;
   readonly display?: {
     get_monitor_name?(index: number): string | null;
   } | null;
@@ -122,7 +145,7 @@ interface SavedPanelState {
 
 const DEFAULT_CLUTTER_MOTION = 3;
 const DEFAULT_CLUTTER_KEY_PRESS = 1;
-const DEFAULT_CLUTTER_BUTTON_PRESS = 5;
+const DEFAULT_CLUTTER_BUTTON_PRESS = 6;
 const DEFAULT_KEY_ESCAPE = 0xff1b;
 const CLOCK_REFRESH_INTERVAL_MS = 15_000;
 
@@ -151,10 +174,56 @@ export function resolveGnomeMonitorConnector(
   modules: GnomeRuntimeModules,
   monitorIndex: number,
 ): string {
-  const monitor = modules.Main.layoutManager.monitors?.[monitorIndex];
+  const monitors = modules.Main.layoutManager.monitors;
+  const monitor =
+    monitors?.find((candidate, idx) => (candidate.index ?? idx) === monitorIndex) ??
+    monitors?.[monitorIndex];
   if (monitor && typeof monitor.connector === 'string' && monitor.connector.trim().length > 0) {
     return monitor.connector.trim();
   }
+
+  try {
+    const monitorManager = modules.global?.backend?.get_monitor_manager?.();
+    if (monitorManager) {
+      const logicalMonitors = monitorManager.get_logical_monitors?.();
+      if (Array.isArray(logicalMonitors)) {
+        for (const logical of logicalMonitors) {
+          if (logical?.get_number?.() !== monitorIndex) {
+            continue;
+          }
+          const attached = logical.get_monitors?.();
+          if (Array.isArray(attached)) {
+            for (const physical of attached) {
+              const connector = physical?.get_connector?.();
+              if (typeof connector === 'string' && connector.trim().length > 0) {
+                return connector.trim();
+              }
+            }
+          }
+        }
+      }
+
+      const physicalMonitors = monitorManager.get_monitors?.();
+      if (
+        Array.isArray(physicalMonitors) &&
+        typeof monitorManager.get_monitor_for_connector === 'function'
+      ) {
+        for (const physical of physicalMonitors) {
+          const connector = physical?.get_connector?.();
+          if (
+            typeof connector === 'string' &&
+            connector.trim().length > 0 &&
+            monitorManager.get_monitor_for_connector(connector) === monitorIndex
+          ) {
+            return connector.trim();
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback below if Meta.MonitorManager lookup fails.
+  }
+
   try {
     const displayName = modules.global?.display?.get_monitor_name?.(monitorIndex);
     if (typeof displayName === 'string' && displayName.trim().length > 0) {
@@ -322,8 +391,30 @@ export function createGnomeRuntimeBridge(modules: GnomeRuntimeModules): GnomeRun
     };
   };
 
+  const readTopPanelHeight = (): number => {
+    const panelBoxHeight = modules.Main.layoutManager.panelBox?.height;
+    if (
+      typeof panelBoxHeight === 'number' &&
+      Number.isFinite(panelBoxHeight) &&
+      panelBoxHeight > 0
+    ) {
+      return Math.round(panelBoxHeight);
+    }
+    const panelHeight = modules.Main.panel?.height;
+    if (typeof panelHeight === 'number' && Number.isFinite(panelHeight) && panelHeight > 0) {
+      return Math.round(panelHeight);
+    }
+    if (modules.Main.layoutManager.panelBox || modules.Main.panel) {
+      return attachContext?.bus.getSnapshot().settings.topBarMode === 'slide-below'
+        ? SEAMLESS_TOP_BAR_HEIGHT_PX
+        : 0;
+    }
+    return 0;
+  };
+
   const surfaceAdapter = createGjsShellSurfaceAdapter(modules, {
     connectorResolver: (index) => resolveGnomeMonitorConnector(modules, index),
+    getTopPanelHeight: readTopPanelHeight,
     getStatusBarInfo: readStatusBarInfo,
     getWidgetSummary: (widgetId) => attachContext?.getWidgetSummary?.(widgetId) ?? '',
     translate: (msgid) => attachContext?.translate?.(msgid) ?? msgid,

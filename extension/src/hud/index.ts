@@ -45,6 +45,8 @@ export {
   type InterceptedOsdEvent,
   type OsdInterceptorAdapter,
   type OsdKind,
+  type OsdMonitorLevelEntry,
+  type OsdMonitorLevelsMap,
   type OsdWindowManagerLike,
 } from './osd-adapter.js';
 

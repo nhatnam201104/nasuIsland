@@ -2,6 +2,7 @@ import type { ExtensionSettingsSnapshot } from '../contracts.js';
 import type { Disposable, LifecycleScope } from '../core/lifecycle.js';
 import {
   findMonitorAtPoint,
+  resolveMonitorTopBarOffsetY,
   SEAMLESS_TOP_BAR_HEIGHT_PX,
   type MonitorGeometry,
 } from './monitors.js';
@@ -26,6 +27,7 @@ export interface HoverZoneControllerOptions {
   readonly scope: LifecycleScope;
   readonly getSettings: () => ExtensionSettingsSnapshot;
   readonly getMonitors: () => readonly MonitorGeometry[];
+  readonly getTopPanelHeight?: () => number | undefined;
   readonly onExpandNook?: (monitorConnector: string) => void;
   readonly onCollapseNook?: () => void;
   readonly onChange?: (snapshot: HoverZoneSnapshot) => void;
@@ -46,13 +48,15 @@ export function classifyPointerZone(
   monitors: readonly MonitorGeometry[],
   settings: ExtensionSettingsSnapshot,
   triggerBandHeightPx: number = SEAMLESS_TOP_BAR_HEIGHT_PX,
+  topPanelHeightPx?: number,
 ): PointerClassification {
   const monitor = findMonitorAtPoint(monitors, pointerX, pointerY);
   if (!monitor) {
     return { zone: 'outside', monitor: null, distanceFromCenterPx: null };
   }
 
-  const relativeY = pointerY - monitor.y;
+  const barOffsetY = resolveMonitorTopBarOffsetY(monitor, settings.topBarMode, topPanelHeightPx);
+  const relativeY = pointerY - (monitor.y + barOffsetY);
   if (relativeY < 0 || relativeY > triggerBandHeightPx) {
     return { zone: 'outside', monitor, distanceFromCenterPx: null };
   }
@@ -149,7 +153,15 @@ export function createHoverZoneController(
       }
       const settings = options.getSettings();
       const monitors = options.getMonitors();
-      const classification = classifyPointerZone(pointerX, pointerY, monitors, settings);
+      const topPanelHeight = options.getTopPanelHeight?.();
+      const classification = classifyPointerZone(
+        pointerX,
+        pointerY,
+        monitors,
+        settings,
+        SEAMLESS_TOP_BAR_HEIGHT_PX,
+        topPanelHeight,
+      );
 
       zone = classification.zone;
       activeMonitor = classification.monitor?.connector ?? null;
